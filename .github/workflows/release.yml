@@ -87,7 +87,7 @@ jobs:
 
   release:
     name: Build and publish private updater release
-    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release v'))
+    if: github.event_name != 'pull_request'
     needs: [quality, php-compatibility, wordpress-compatibility]
     runs-on: ubuntu-latest
     permissions:
@@ -99,6 +99,8 @@ jobs:
           fetch-depth: 0
       - name: Calculate version and build package
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
