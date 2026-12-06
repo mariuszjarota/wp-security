@@ -1,0 +1,160 @@
+name: Build, security checks and semantic release
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wp-security-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  quality:
+    name: PHP checks and security analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+      - name: PHP syntax check
+        shell: bash
+        run: |
+          set -euo pipefail
+          find . -type f -name '*.php' -not -path './.git/*' -print0 | while IFS= read -r -d '' file; do php -l "$file"; done
+      - name: Install Semgrep
+        run: pipx install semgrep
+      - name: PHP security scan
+        run: semgrep scan --config p/php --error .
+
+  php-compatibility:
+    name: PHP ${{ matrix.php }} compatibility
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.2', '8.3']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - name: Lint PHP
+        run: php -l wp-security.php
+
+  wordpress-compatibility:
+    name: WordPress ${{ matrix.wordpress }} compatibility
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        wordpress: ['6.2', '7.1.5']
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure WordPress test environment
+        run: |
+          cat > .wp-env.json <<'JSON'
+          {
+            "core": "WordPress/WordPress#${{ matrix.wordpress }}",
+            "plugins": ["."],
+            "testsEnvironment": false
+          }
+          JSON
+      - name: Start WordPress
+        run: npx --yes --package=@wordpress/env wp-env start
+      - name: Activate plugin and verify hooks
+        run: |
+          npx --yes --package=@wordpress/env wp-env run cli wp plugin activate wp-security
+          npx --yes --package=@wordpress/env wp-env run cli wp eval '
+            if ( ! class_exists( "WP_Security" ) ) { fwrite( STDERR, "WP_Security class did not load.\n" ); exit( 1 ); }
+            $plugin = WP_Security::instance();
+            foreach ( array( "xmlrpc_enabled", "xmlrpc_methods", "rest_endpoints", "the_generator" ) as $hook ) {
+              if ( false === has_filter( $hook ) ) { fwrite( STDERR, "Missing hook: " . $hook . "\n" ); exit( 1 ); }
+            }
+            echo "WP Security loaded and registered expected hooks.\n";
+          '
+      - name: Stop WordPress
+        if: always()
+        run: npx --yes --package=@wordpress/env wp-env stop || true
+
+  release:
+    name: Build and publish private updater release
+    if: github.event_name != 'pull_request'
+    needs: [quality, php-compatibility, wordpress-compatibility]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Calculate version and build package
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          CURRENT="$(sed -n 's/^ \* Version: \([0-9][0-9A-Za-z.+-]*\).*$/\1/p' wp-security.php | head -n 1)"
+          test -n "$CURRENT"
+          PREVIOUS_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" HEAD -- '*.php' 'assets/**' 'languages/**' 'README.md')"
+            if [[ -z "$CHANGES" ]]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            RANGE="$PREVIOUS_TAG..HEAD"
+            BASE="${PREVIOUS_TAG#v}"
+          else
+            RANGE="HEAD"
+            BASE="$CURRENT"
+          fi
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+          MAJOR="${MAJOR:-0}"; MINOR="${MINOR:-0}"; PATCH="${PATCH:-0}"
+          MESSAGES="$(git log --format=%B "$RANGE" 2>/dev/null || true)"
+          if grep -Eiq 'BREAKING CHANGE:|^[a-zA-Z]+(\([^)]*\))?!:|\[major\]' <<< "$MESSAGES"; then
+            MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
+          elif grep -Eiq '^(feat|feature)(\([^)]*\))?:|\[minor\]' <<< "$MESSAGES"; then
+            MINOR=$((MINOR + 1)); PATCH=0
+          else
+            PATCH=$((PATCH + 1))
+          fi
+          VERSION="$MAJOR.$MINOR.$PATCH"
+          VERSION="$VERSION" php -r '
+            $p = "wp-security.php"; $s = file_get_contents($p); $v = getenv("VERSION");
+            $s = preg_replace_callback("/^( \* Version: )[0-9]+\\.[0-9]+\\.[0-9]+.*$/m", function ($m) use ($v) { return $m[1] . $v; }, $s, 1, $h);
+            $s = preg_replace("/(const VERSION\\s*=\\s*)[\\x27\\x22][^\\x27\\x22]+[\\x27\\x22]/", "$1".var_export($v, true), $s, 1, $c);
+            if ($h !== 1 || $c !== 1) { fwrite(STDERR, "Could not update plugin version header and constant\\n"); exit(1); }
+            file_put_contents($p, $s);
+          '
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+      - name: Commit version and create tag
+        if: steps.version.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add wp-security.php
+          git commit -m "chore: release v$VERSION" || true
+          git push origin HEAD:${GITHUB_REF_NAME}
+          git tag "v$VERSION"
+          git push origin "v$VERSION"
+          mkdir -p "dist/wp-security"
+          rsync -a ./ "dist/wp-security/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude 'tests' --exclude 'node_modules' --exclude 'vendor' --exclude '.env*' --exclude '.wp-env*' --exclude '*.log' --exclude '*.sql' --exclude '*.pem' --exclude '*.key'
+          cd dist
+          zip -qr wp-security.zip wp-security
+          unzip -t wp-security.zip
+          gh release create "v$VERSION" wp-security.zip --repo "$GITHUB_REPOSITORY" --title "WP Security v$VERSION" --notes "Automated release of WP Security v$VERSION."
