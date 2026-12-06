@@ -87,7 +87,7 @@ jobs:
 
   release:
     name: Build and publish private updater release
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && !(github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore: release v'))
     needs: [quality, php-compatibility, wordpress-compatibility]
     runs-on: ubuntu-latest
     permissions:
