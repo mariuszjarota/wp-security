@@ -36,6 +36,9 @@ final class WP_Security {
 		'restrict_user_rest'    => 1,
 		'hide_generator'        => 1,
 		'security_headers'      => 1,
+		'turnstile_enabled'     => 0,
+		'turnstile_site_key'    => '',
+		'turnstile_secret_key'  => '',
 	);
 
 	/**
@@ -62,6 +65,9 @@ final class WP_Security {
 		add_action( 'send_headers', array( $this, 'send_security_headers' ) );
 		add_action( 'admin_menu', array( $this, 'admin_menu' ) );
 		add_action( 'admin_post_wp_security_save', array( $this, 'save_settings' ) );
+		add_action( 'login_enqueue_scripts', array( $this, 'enqueue_turnstile_script' ) );
+		add_action( 'login_form', array( $this, 'render_turnstile_widget' ) );
+		add_filter( 'authenticate', array( $this, 'verify_login_turnstile' ), 1, 3 );
 	}
 
 	/**
@@ -203,6 +209,108 @@ final class WP_Security {
 	}
 
 	/**
+	 * Load Cloudflare Turnstile on the native WordPress login screen.
+	 */
+	public function enqueue_turnstile_script() {
+		if ( ! $this->enabled( 'turnstile_enabled' ) || empty( $this->settings()['turnstile_site_key'] ) || empty( $this->settings()['turnstile_secret_key'] ) ) {
+			return;
+		}
+
+		wp_enqueue_script(
+			'wp-security-cloudflare-turnstile',
+			'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
+			array(),
+			null,
+			true
+		);
+	}
+
+	/**
+	 * Render the Turnstile challenge in the native login form.
+	 */
+	public function render_turnstile_widget() {
+		$settings = $this->settings();
+		if ( empty( $settings['turnstile_enabled'] ) || empty( $settings['turnstile_site_key'] ) || empty( $settings['turnstile_secret_key'] ) ) {
+			return;
+		}
+		?>
+		<div class="wp-security-turnstile" style="margin:16px 0;display:flex;justify-content:center;min-height:65px">
+			<div id="wp-security-turnstile-widget" data-sitekey="<?php echo esc_attr( $settings['turnstile_site_key'] ); ?>"></div>
+		</div>
+		<script>
+		(function () {
+			var attempts = 0;
+			function renderWpSecurityTurnstile() {
+				var target = document.getElementById('wp-security-turnstile-widget');
+				if (target && window.turnstile && !target.dataset.rendered) {
+					target.dataset.rendered = '1';
+					window.turnstile.render(target, {
+						sitekey: target.dataset.sitekey,
+						theme: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+					});
+				} else if (attempts++ < 40) {
+					window.setTimeout(renderWpSecurityTurnstile, 250);
+				}
+			}
+			if (document.readyState === 'loading') {
+				document.addEventListener('DOMContentLoaded', renderWpSecurityTurnstile);
+			} else {
+				renderWpSecurityTurnstile();
+			}
+		})();
+		</script>
+		<?php
+	}
+
+	/**
+	 * Verify the Turnstile response before WordPress checks login credentials.
+	 *
+	 * @param WP_User|WP_Error|null $user Current authentication result.
+	 * @param string                $username Submitted username.
+	 * @param string                $password Submitted password.
+	 * @return WP_User|WP_Error|null
+	 */
+	public function verify_login_turnstile( $user, $username, $password ) {
+		if ( ! $this->enabled( 'turnstile_enabled' ) || ! isset( $_SERVER['REQUEST_METHOD'] ) || 'POST' !== strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) || ! isset( $_POST['log'], $_POST['pwd'] ) ) {
+			return $user;
+		}
+
+		$settings = $this->settings();
+		$secret   = isset( $settings['turnstile_secret_key'] ) ? trim( (string) $settings['turnstile_secret_key'] ) : '';
+		if ( '' === $secret ) {
+			return new WP_Error( 'wp_security_turnstile_unconfigured', __( 'Logowanie jest tymczasowo niedostępne: CAPTCHA nie jest poprawnie skonfigurowana.', 'wp-security' ) );
+		}
+
+		$token = isset( $_POST['cf-turnstile-response'] ) ? sanitize_text_field( wp_unslash( $_POST['cf-turnstile-response'] ) ) : '';
+		if ( '' === $token ) {
+			return new WP_Error( 'wp_security_turnstile_required', __( 'Potwierdź, że nie jesteś botem, i spróbuj ponownie.', 'wp-security' ) );
+		}
+
+		$response = wp_remote_post(
+			'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+			array(
+				'timeout' => 8,
+				'body'    => array(
+					'secret'   => $secret,
+					'response' => $token,
+					'remoteip' => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '',
+				),
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			return new WP_Error( 'wp_security_turnstile_unavailable', __( 'Nie udało się zweryfikować CAPTCHA. Spróbuj ponownie za chwilę.', 'wp-security' ) );
+		}
+
+		$result = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( ! is_array( $result ) || empty( $result['success'] ) ) {
+			return new WP_Error( 'wp_security_turnstile_failed', __( 'Weryfikacja CAPTCHA nie powiodła się. Spróbuj ponownie.', 'wp-security' ) );
+		}
+
+		return $user;
+	}
+
+	/**
 	 * Add settings page.
 	 */
 	public function admin_menu() {
@@ -264,6 +372,28 @@ final class WP_Security {
 				</div>
 
 				<div class="card" style="max-width:820px;padding:18px 22px;margin-top:14px">
+					<h2><?php esc_html_e( 'CAPTCHA logowania', 'wp-security' ); ?></h2>
+					<p><?php esc_html_e( 'Ochrona formularza logowania WordPress za pomocą Cloudflare Turnstile. Bez obrazkowych zagadek; weryfikacja odbywa się po stronie serwera.', 'wp-security' ); ?></p>
+					<table class="form-table" role="presentation">
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Cloudflare Turnstile', 'wp-security' ); ?></th>
+							<td>
+								<label><input type="checkbox" name="settings[turnstile_enabled]" value="1" <?php checked( ! empty( $settings['turnstile_enabled'] ) ); ?>> <?php esc_html_e( 'Włącz CAPTCHA na standardowym ekranie logowania WordPress', 'wp-security' ); ?></label>
+								<p class="description"><?php esc_html_e( 'Po włączeniu brak poprawnego tokenu CAPTCHA zablokuje logowanie. Przy awarii usługi weryfikacja działa fail-closed, czyli logowanie zostanie zablokowane.', 'wp-security' ); ?></p>
+							</td>
+						</tr>
+						<tr>
+							<th scope="row"><label for="wp-security-turnstile-site-key"><?php esc_html_e( 'Site key', 'wp-security' ); ?></label></th>
+							<td><input type="text" class="regular-text" id="wp-security-turnstile-site-key" name="settings[turnstile_site_key]" value="<?php echo esc_attr( $settings['turnstile_site_key'] ); ?>" autocomplete="off"></td>
+						</tr>
+						<tr>
+							<th scope="row"><label for="wp-security-turnstile-secret-key"><?php esc_html_e( 'Secret key', 'wp-security' ); ?></label></th>
+							<td><input type="password" class="regular-text" id="wp-security-turnstile-secret-key" name="settings[turnstile_secret_key]" value="<?php echo esc_attr( $settings['turnstile_secret_key'] ); ?>" autocomplete="new-password"><p class="description"><?php esc_html_e( 'Klucze utworzysz bezpłatnie w panelu Cloudflare Turnstile. Secret key jest używany wyłącznie do weryfikacji po stronie serwera.', 'wp-security' ); ?></p></td>
+						</tr>
+					</table>
+				</div>
+
+				<div class="card" style="max-width:820px;padding:18px 22px;margin-top:14px">
 					<h2><?php esc_html_e( 'Ograniczanie ujawnianych informacji', 'wp-security' ); ?></h2>
 					<table class="form-table" role="presentation">
 						<tr>
@@ -301,7 +431,11 @@ final class WP_Security {
 		$settings = array();
 
 		foreach ( $this->defaults as $key => $default ) {
-			$settings[ $key ] = isset( $input[ $key ] ) && '1' === (string) $input[ $key ] ? 1 : 0;
+			if ( in_array( $key, array( 'turnstile_site_key', 'turnstile_secret_key' ), true ) ) {
+				$settings[ $key ] = isset( $input[ $key ] ) ? sanitize_text_field( $input[ $key ] ) : '';
+			} else {
+				$settings[ $key ] = isset( $input[ $key ] ) && '1' === (string) $input[ $key ] ? 1 : 0;
+			}
 		}
 
 		update_option( self::OPTION, $settings, false );
