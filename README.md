@@ -9,6 +9,7 @@ WordPress security hardening plugin maintained by Mariusz Jarota.
 - Blocks anonymous REST API access to the users collection and single-user routes.
 - Removes the WordPress generator value.
 - Adds conservative security headers: `X-Content-Type-Options`, `Referrer-Policy`, and `X-Frame-Options`.
+- Adds Cloudflare Turnstile CAPTCHA to the native WordPress login screen, with server-side token verification.
 - Settings are available under **Settings → WP Security**.
 
 ## Compatibility
@@ -26,6 +27,15 @@ The repository slug and plugin directory must remain `wp-security`. The plugin h
 Every published GitHub Release must include an installable asset named `wp-security.zip`, containing one top-level `wp-security/` directory. WP Updater discovers this repository by slug and author and installs updates through WordPress's native updater.
 
 Do not add a per-plugin updater, manifest, webhook, or custom update cron.
+
+## Turnstile setup
+
+1. Create a Turnstile widget in the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/turnstile).
+2. Add the website hostname and choose the Managed widget mode.
+3. Copy the Site key and Secret key into **Settings → WP Security → CAPTCHA logowania**.
+4. Enable Turnstile and save the settings.
+
+Turnstile is disabled by default until keys are configured. When enabled, verification fails closed: a missing/invalid token or an unavailable verification service prevents login. The integration protects the standard WordPress login form (`wp-login.php`); custom login forms and third-party authentication flows need their own integration.
 
 ## Notes
 
