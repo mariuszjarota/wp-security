@@ -3,7 +3,7 @@
 ## Implementation order
 
 - [x] **1. Harden Cloudflare Turnstile** — validate hostname and action, bound token size, validate HTTP response, support wp-config.php constants, and avoid rendering the stored secret in the admin form.
-- [ ] **2. Brute-force protection** — configurable login-attempt limits and temporary lockouts, with careful proxy/IP handling and safe recovery for administrators.
+- [x] **2. Brute-force protection** — configurable IP-based attempt limits and temporary lockouts, with explicit reverse-proxy caveats and an emergency recovery constant.
 - [ ] **3. Security event log** — record relevant authentication and administrative security events with retention limits and no credentials or tokens.
 - [ ] **4. Security dashboard** — show protection status, actionable warnings, and recent events.
 - [ ] **5. WordPress configuration audit** — inspect core/plugin/theme versions, HTTPS, debug settings, file editing, and selected permissions without making disruptive changes automatically.
