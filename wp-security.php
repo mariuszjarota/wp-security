@@ -723,6 +723,9 @@ final class WP_Security {
 		if ( $count > 1 ) {
 			$this->redirect_config_repair( 'error', 'W pliku znaleziono kilka definicji tej stałej. Usuń duplikaty ręcznie, aby uniknąć niejednoznacznej konfiguracji.' );
 		}
+		if ( 0 === $count && preg_match( '/define\\s*\\(\\s*[\\'"]' . preg_quote( $constant, '/' ) . '[\\'"]\\s*,/i', $contents ) ) {
+			$this->redirect_config_repair( 'error', 'Stała jest już definiowana w niestandardowej postaci. Wtyczka nie zmieni jej automatycznie, aby nie nadpisać Twojej konfiguracji.' );
+		}
 
 		$definition = "define( '" . $constant . "', " . $value . ' );';
 		if ( 1 === $count ) {
