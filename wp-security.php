@@ -43,6 +43,9 @@ final class WP_Security {
 		'brute_force_max_attempts' => 10,
 		'brute_force_window'    => 15,
 		'brute_force_lockout'   => 15,
+		'event_retention_days'  => 30,
+		'alert_email'           => '',
+		'email_alerts_enabled'  => 0,
 	);
 
 	/**
@@ -62,6 +65,7 @@ final class WP_Security {
 	 */
 	private function __construct() {
 		add_action( 'plugins_loaded', array( $this, 'maybe_block_xmlrpc' ), 0 );
+		add_action( 'plugins_loaded', array( $this, 'maybe_install_event_table' ), 1 );
 		add_filter( 'xmlrpc_enabled', array( $this, 'filter_xmlrpc_enabled' ) );
 		add_filter( 'xmlrpc_methods', array( $this, 'filter_xmlrpc_methods' ) );
 		add_filter( 'rest_endpoints', array( $this, 'filter_rest_endpoints' ) );
@@ -71,10 +75,24 @@ final class WP_Security {
 		add_action( 'admin_post_wp_security_save', array( $this, 'save_settings' ) );
 		add_action( 'login_enqueue_scripts', array( $this, 'enqueue_turnstile_script' ) );
 		add_action( 'login_form', array( $this, 'render_turnstile_widget' ) );
+		add_action( 'login_form', array( $this, 'render_totp_login_field' ) );
 		add_filter( 'authenticate', array( $this, 'verify_login_turnstile' ), 1, 3 );
 		add_filter( 'authenticate', array( $this, 'check_login_rate_limit' ), 30, 3 );
 		add_action( 'wp_login_failed', array( $this, 'record_failed_login' ), 10, 2 );
 		add_action( 'wp_login', array( $this, 'clear_login_failures' ), 10, 2 );
+		add_action( 'wp_login_failed', array( $this, 'log_failed_login' ), 20, 2 );
+		add_action( 'wp_login', array( $this, 'log_successful_login' ), 20, 2 );
+		add_action( 'user_register', array( $this, 'log_user_created' ), 10, 1 );
+		add_action( 'set_user_role', array( $this, 'log_role_change' ), 10, 3 );
+		add_action( 'activated_plugin', array( $this, 'log_plugin_activation' ), 10, 2 );
+		add_action( 'deactivated_plugin', array( $this, 'log_plugin_deactivation' ), 10, 2 );
+		add_action( 'admin_menu', array( $this, 'add_event_log_page' ) );
+		add_action( 'admin_post_wp_security_integrity_scan', array( $this, 'run_integrity_scan' ) );
+		add_action( 'admin_post_wp_security_clear_events', array( $this, 'clear_events' ) );
+		add_action( 'show_user_profile', array( $this, 'render_2fa_profile' ) );
+		add_action( 'edit_user_profile', array( $this, 'render_2fa_profile' ) );
+		add_action( 'admin_post_wp_security_2fa_setup', array( $this, 'handle_2fa_setup' ) );
+		add_filter( 'authenticate', array( $this, 'verify_admin_totp' ), 99, 3 );
 	}
 
 	/**
@@ -360,6 +378,13 @@ final class WP_Security {
 		return $user;
 	}
 
+
+	public function render_totp_login_field() {
+		?>
+		<p><label for="wp_security_totp"><?php esc_html_e( 'Kod 2FA (jeśli konto ma włączone)', 'wp-security' ); ?><br><input type="text" name="wp_security_totp" id="wp_security_totp" class="input" value="" inputmode="numeric" autocomplete="one-time-code" maxlength="20"></label></p>
+		<?php
+	}
+
 	/**
 	 * Get the direct client IP used for login throttling.
 	 *
@@ -456,6 +481,352 @@ final class WP_Security {
 		$key = $this->login_rate_key( $ip );
 		delete_transient( $key );
 		delete_transient( $key . '_blocked' );
+	}
+
+
+	/**
+	 * Create a small, bounded event table. The schema version prevents repeated dbDelta calls.
+	 */
+	public function maybe_install_event_table() {
+		if ( get_option( 'wp_security_event_db_version' ) === '1' ) {
+			return;
+		}
+		global $wpdb;
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+		$table = $wpdb->prefix . 'wp_security_events';
+		$charset = $wpdb->get_charset_collate();
+		$sql = "CREATE TABLE {$table} (
+			id bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+			created_at datetime NOT NULL,
+			event_type varchar(64) NOT NULL,
+			severity varchar(16) NOT NULL DEFAULT 'info',
+			user_id bigint(20) unsigned NOT NULL DEFAULT 0,
+			details text NOT NULL,
+			PRIMARY KEY  (id),
+			KEY created_at (created_at),
+			KEY event_type (event_type)
+		) {$charset};";
+		dbDelta( $sql );
+		update_option( 'wp_security_event_db_version', '1', false );
+	}
+
+	/**
+	 * Store a security event without secrets or personally identifying request payloads.
+	 */
+	private function log_event( $type, $severity = 'info', $details = '', $user_id = 0 ) {
+		global $wpdb;
+		$table = $wpdb->prefix . 'wp_security_events';
+		$allowed = array( 'info', 'warning', 'critical' );
+		$severity = in_array( $severity, $allowed, true ) ? $severity : 'info';
+		$details = sanitize_text_field( (string) $details );
+		$wpdb->insert(
+			$table,
+			array(
+				'created_at' => current_time( 'mysql', true ),
+				'event_type' => sanitize_key( $type ),
+				'severity'   => $severity,
+				'user_id'    => absint( $user_id ),
+				'details'    => substr( $details, 0, 500 ),
+			),
+			array( '%s', '%s', '%s', '%d', '%s' )
+		);
+		$this->prune_events();
+		if ( 'critical' === $severity || 'warning' === $severity ) {
+			$this->maybe_send_alert( $type, $severity, $details );
+		}
+	}
+
+	private function prune_events() {
+		global $wpdb;
+		$settings = $this->settings();
+		$days = max( 7, min( 365, absint( $settings['event_retention_days'] ) ) );
+		$table = $wpdb->prefix . 'wp_security_events';
+		$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE created_at < %s", gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS * $days ) ) );
+		$wpdb->query( "DELETE FROM {$table} WHERE id NOT IN (SELECT id FROM (SELECT id FROM {$table} ORDER BY id DESC LIMIT 2000) AS retained)" );
+	}
+
+	private function maybe_send_alert( $type, $severity, $details ) {
+		$settings = $this->settings();
+		if ( empty( $settings['email_alerts_enabled'] ) ) {
+			return;
+		}
+		$recipient = sanitize_email( $settings['alert_email'] );
+		if ( ! is_email( $recipient ) ) {
+			return;
+		}
+		$key = 'wpsec_alert_' . md5( $type . '|' . $severity );
+		if ( get_transient( $key ) ) {
+			return;
+		}
+		set_transient( $key, 1, 15 * MINUTE_IN_SECONDS );
+		$subject = sprintf( '[%s] Zdarzenie bezpieczeństwa: %s', wp_specialchars_decode( get_bloginfo( 'name' ), ENT_QUOTES ), sanitize_text_field( $type ) );
+		$body = sprintf( "Wykryto zdarzenie bezpieczeństwa.\n\nTyp: %s\nPoziom: %s\nSzczegóły: %s\nCzas UTC: %s\n\nZaloguj się do panelu WordPress, aby sprawdzić dziennik zdarzeń.", $type, $severity, $details, gmdate( 'Y-m-d H:i:s' ) );
+		wp_mail( $recipient, $subject, $body );
+	}
+
+	public function log_failed_login( $username, $error = null ) {
+		$this->log_event( 'login_failed', 'warning', 'Nieudana próba logowania; nazwa użytkownika pominięta.' );
+	}
+
+	public function log_successful_login( $username, $user ) {
+		$this->log_event( 'login_success', 'info', 'Udane logowanie.', $user->ID );
+	}
+
+	public function log_user_created( $user_id ) {
+		$this->log_event( 'user_created', 'warning', 'Utworzono konto użytkownika.', $user_id );
+	}
+
+	public function log_role_change( $user_id, $role, $old_roles ) {
+		$old = is_array( $old_roles ) ? implode( ',', array_map( 'sanitize_key', $old_roles ) ) : '';
+		$this->log_event( 'user_role_changed', 'warning', 'Zmieniono role: ' . $old . ' → ' . sanitize_key( $role ), $user_id );
+	}
+
+	public function log_plugin_activation( $plugin, $network_wide ) {
+		$this->log_event( 'plugin_activated', 'info', 'Aktywowano wtyczkę: ' . sanitize_text_field( basename( $plugin ) ) );
+	}
+
+	public function log_plugin_deactivation( $plugin, $network_wide ) {
+		$this->log_event( 'plugin_deactivated', 'warning', 'Dezaktywowano wtyczkę: ' . sanitize_text_field( basename( $plugin ) ) );
+	}
+
+	public function add_event_log_page() {
+		add_submenu_page( 'options-general.php', __( 'Dziennik bezpieczeństwa', 'wp-security' ), __( 'Dziennik bezpieczeństwa', 'wp-security' ), 'manage_options', 'wp-security-events', array( $this, 'render_event_log_page' ) );
+	}
+
+	public function render_event_log_page() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		global $wpdb;
+		$table = $wpdb->prefix . 'wp_security_events';
+		$events = $wpdb->get_results( "SELECT id, created_at, event_type, severity, user_id, details FROM {$table} ORDER BY id DESC LIMIT 100" );
+		?>
+		<div class="wrap">
+			<h1><?php esc_html_e( 'Dziennik zdarzeń bezpieczeństwa', 'wp-security' ); ?></h1>
+			<p><?php esc_html_e( 'Ostatnie 100 zdarzeń. Hasła, tokeny, cookies i adresy IP nie są zapisywane.', 'wp-security' ); ?></p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display:inline-block">
+				<input type="hidden" name="action" value="wp_security_clear_events"><?php wp_nonce_field( 'wp_security_clear_events' ); ?>
+				<?php submit_button( __( 'Wyczyść dziennik', 'wp-security' ), 'delete', 'submit', false ); ?>
+			</form>
+			<table class="widefat striped" style="margin-top:16px"><thead><tr><th><?php esc_html_e( 'Data UTC', 'wp-security' ); ?></th><th><?php esc_html_e( 'Zdarzenie', 'wp-security' ); ?></th><th><?php esc_html_e( 'Poziom', 'wp-security' ); ?></th><th><?php esc_html_e( 'Użytkownik', 'wp-security' ); ?></th><th><?php esc_html_e( 'Szczegóły', 'wp-security' ); ?></th></tr></thead><tbody>
+			<?php if ( $events ) : foreach ( $events as $event ) : ?>
+				<tr><td><?php echo esc_html( $event->created_at ); ?></td><td><?php echo esc_html( $event->event_type ); ?></td><td><?php echo esc_html( $event->severity ); ?></td><td><?php echo esc_html( $event->user_id ? get_the_author_meta( 'user_login', $event->user_id ) : '—' ); ?></td><td><?php echo esc_html( $event->details ); ?></td></tr>
+			<?php endforeach; else : ?><tr><td colspan="5"><?php esc_html_e( 'Brak zdarzeń.', 'wp-security' ); ?></td></tr><?php endif; ?>
+			</tbody></table>
+		</div>
+		<?php
+	}
+
+	public function clear_events() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Brak uprawnień.', 'wp-security' ) );
+		}
+		check_admin_referer( 'wp_security_clear_events' );
+		global $wpdb;
+		$table = $wpdb->prefix . 'wp_security_events';
+		$wpdb->query( "TRUNCATE TABLE {$table}" );
+		$this->log_event( 'event_log_cleared', 'warning', 'Administrator wyczyścił dziennik zdarzeń.' );
+		wp_safe_redirect( admin_url( 'options-general.php?page=wp-security-events' ) );
+		exit;
+	}
+
+	private function audit_results() {
+		$results = array();
+		$results[] = array( 'HTTPS', is_ssl() ? 'OK' : 'Ostrzeżenie', is_ssl() ? 'Strona jest obsługiwana przez HTTPS.' : 'WordPress nie wykrywa HTTPS; sprawdź certyfikat i konfigurację proxy.' );
+		$results[] = array( 'WP_DEBUG', ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ? 'Ostrzeżenie' : 'OK', ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ? 'WP_DEBUG jest włączony.' : 'WP_DEBUG jest wyłączony lub nieustawiony.' );
+		$results[] = array( 'DISALLOW_FILE_EDIT', ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? 'OK' : 'Zalecenie', ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? 'Edytor plików w panelu jest zablokowany.' : 'Rozważ dodanie DISALLOW_FILE_EDIT=true do wp-config.php.' );
+		$results[] = array( 'Automatyczne aktualizacje', ( defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED ) ? 'Ostrzeżenie' : 'OK', ( defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED ) ? 'Automatyczne aktualizacje są wyłączone.' : 'Brak globalnej blokady automatycznych aktualizacji.' );
+		$results[] = array( 'Wersja WordPress', get_bloginfo( 'version' ), 'Aktualna wersja rdzenia WordPress.' );
+		$results[] = array( 'Wersja PHP', PHP_VERSION, 'Wersja środowiska PHP.' );
+		$results[] = array( 'Uprawnienia katalogu uploads', wp_is_writable( WP_CONTENT_DIR . '/uploads' ) ? 'Zapisywalny' : 'Nieznane / brak zapisu', 'Katalog uploads powinien umożliwiać zapis WordPressowi, ale nie wykonywanie skryptów przez serwer WWW.' );
+		$admins = get_users( array( 'role' => 'Administrator', 'fields' => 'ID' ) );
+		$without_2fa = 0;
+		foreach ( $admins as $admin_id ) {
+			if ( ! get_user_meta( $admin_id, '_wp_security_totp_enabled', true ) ) {
+				$without_2fa++;
+			}
+		}
+		$results[] = array( '2FA administratorów', $without_2fa ? 'Zalecenie' : 'OK', sprintf( '%d kont administratorów bez aktywnego 2FA.', $without_2fa ) );
+		return $results;
+	}
+
+	public function run_integrity_scan() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Brak uprawnień.', 'wp-security' ) );
+		}
+		check_admin_referer( 'wp_security_integrity_scan' );
+		$results = array();
+		if ( function_exists( 'get_core_checksums' ) ) {
+			$checksums = get_core_checksums( get_bloginfo( 'version' ), get_locale() );
+			if ( is_array( $checksums ) ) {
+				foreach ( $checksums as $file => $checksum ) {
+					$path = ABSPATH . $file;
+					if ( is_file( $path ) && is_readable( $path ) && md5_file( $path ) !== $checksum ) {
+						$results[] = $file;
+					} elseif ( ! file_exists( $path ) ) {
+						$results[] = $file . ' (brak pliku)';
+					}
+				}
+			}
+		}
+		$uploads = wp_upload_dir();
+		$base = isset( $uploads['basedir'] ) ? $uploads['basedir'] : '';
+		$iterator = $base && is_dir( $base ) ? new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $base, FilesystemIterator::SKIP_DOTS ) ) : array();
+		$count = 0;
+		foreach ( $iterator as $file ) {
+			if ( $file->isFile() && preg_match( '/\.(php[0-9]?|phtml|phar|php\.|cgi|pl|py|sh)$/i', $file->getFilename() ) ) {
+				$results[] = 'uploads/' . ltrim( str_replace( $base, '', $file->getPathname() ), DIRECTORY_SEPARATOR );
+				$count++;
+				if ( $count >= 500 ) { break; }
+			}
+		}
+		set_transient( 'wp_security_integrity_results', array_slice( $results, 0, 500 ), 10 * MINUTE_IN_SECONDS );
+		$this->log_event( 'integrity_scan', empty( $results ) ? 'info' : 'warning', sprintf( 'Skan integralności zakończony. Wykryte pozycje: %d.', count( $results ) ) );
+		wp_safe_redirect( admin_url( 'options-general.php?page=wp-security&integrity-scan=done' ) );
+		exit;
+	}
+
+	private function totp_secret( $user_id ) {
+		$stored = get_user_meta( $user_id, '_wp_security_totp_secret', true );
+		if ( ! $stored ) { return ''; }
+		$parts = explode( ':', $stored, 2 );
+		if ( count( $parts ) !== 2 || ! function_exists( 'openssl_decrypt' ) ) { return ''; }
+		$secret = openssl_decrypt( base64_decode( $parts[1] ), 'aes-256-cbc', hash( 'sha256', wp_salt( 'auth' ), true ), 0, base64_decode( $parts[0] ) );
+		return is_string( $secret ) ? $secret : '';
+	}
+
+	private function store_totp_secret( $user_id, $secret ) {
+		if ( ! function_exists( 'openssl_encrypt' ) ) { return false; }
+		$iv = random_bytes( 16 );
+		$encrypted = openssl_encrypt( $secret, 'aes-256-cbc', hash( 'sha256', wp_salt( 'auth' ), true ), 0, $iv );
+		if ( false === $encrypted ) { return false; }
+		update_user_meta( $user_id, '_wp_security_totp_secret', base64_encode( $iv ) . ':' . base64_encode( $encrypted ) );
+		return true;
+	}
+
+	private function base32_encode_secret( $data ) {
+		$alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+		$bits = '';
+		foreach ( str_split( $data ) as $char ) { $bits .= str_pad( decbin( ord( $char ) ), 8, '0', STR_PAD_LEFT ); }
+		$out = '';
+		foreach ( str_split( $bits, 5 ) as $chunk ) { if ( strlen( $chunk ) === 5 ) { $out .= $alphabet[ bindec( $chunk ) ]; } }
+		return $out;
+	}
+
+	private function base32_decode_secret( $secret ) {
+		$alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+		$bits = '';
+		foreach ( str_split( strtoupper( str_replace( '=', '', $secret ) ) ) as $char ) {
+			$pos = strpos( $alphabet, $char );
+			if ( false === $pos ) { return ''; }
+			$bits .= str_pad( decbin( $pos ), 5, '0', STR_PAD_LEFT );
+		}
+		$out = '';
+		foreach ( str_split( $bits, 8 ) as $chunk ) { if ( strlen( $chunk ) === 8 ) { $out .= chr( bindec( $chunk ) ); } }
+		return $out;
+	}
+
+	private function verify_totp_code( $secret, $code ) {
+		$code = preg_replace( '/\D/', '', (string) $code );
+		if ( strlen( $code ) !== 6 ) { return false; }
+		$key = $this->base32_decode_secret( $secret );
+		if ( '' === $key ) { return false; }
+		$counter = (int) floor( time() / 30 );
+		for ( $offset = -1; $offset <= 1; $offset++ ) {
+			$binary = pack( 'N*', 0 ) . pack( 'N*', $counter + $offset );
+			$hash = hash_hmac( 'sha1', $binary, $key, true );
+			$index = ord( $hash[19] ) & 0x0F;
+			$value = ( ( ord( $hash[$index] ) & 0x7F ) << 24 ) | ( ( ord( $hash[$index + 1] ) & 0xFF ) << 16 ) | ( ( ord( $hash[$index + 2] ) & 0xFF ) << 8 ) | ( ord( $hash[$index + 3] ) & 0xFF );
+			if ( hash_equals( str_pad( (string) ( $value % 1000000 ), 6, '0', STR_PAD_LEFT ), $code ) ) { return true; }
+		}
+		return false;
+	}
+
+	public function render_2fa_profile( $user ) {
+		if ( ! current_user_can( 'manage_options' ) || (int) get_current_user_id() !== (int) $user->ID ) { return; }
+		$active = get_user_meta( $user->ID, '_wp_security_totp_enabled', true );
+		$pending = get_user_meta( $user->ID, '_wp_security_totp_pending', true );
+		$codes = get_transient( 'wp_security_recovery_once_' . $user->ID );
+		if ( $codes ) { delete_transient( 'wp_security_recovery_once_' . $user->ID ); }
+		?>
+		<h2><?php esc_html_e( 'WP Security — uwierzytelnianie dwuskładnikowe', 'wp-security' ); ?></h2>
+		<table class="form-table"><tr><th><?php esc_html_e( 'Status 2FA', 'wp-security' ); ?></th><td>
+		<?php if ( $active ) : ?><p><strong><?php esc_html_e( 'Aktywne', 'wp-security' ); ?></strong></p>
+		<?php else : ?><p><?php esc_html_e( 'Nieaktywne. Włącz 2FA dla tego konta administratora.', 'wp-security' ); ?></p><?php endif; ?>
+		<?php if ( $codes ) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e( 'Zapisz kody odzyskiwania — zostaną pokazane tylko raz:', 'wp-security' ); ?></strong></p><code><?php echo esc_html( implode( '  ', $codes ) ); ?></code></div><?php endif; ?>
+		<?php if ( ! $active ) : ?>
+			<?php if ( ! $pending ) : ?><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="begin"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Rozpocznij konfigurację 2FA', 'wp-security' ), 'secondary', 'submit', false ); ?></form>
+			<?php else : ?><p><?php esc_html_e( 'Dodaj ten klucz do aplikacji TOTP (np. Aegis, 2FAS lub Google Authenticator), a następnie potwierdź kodem:', 'wp-security' ); ?></p><p><code><?php echo esc_html( $pending ); ?></code></p>
+			<h2><?php esc_html_e( 'Przegląd bezpieczeństwa', 'wp-security' ); ?></h2>
+			<table class="widefat striped" style="max-width:980px"><tbody>
+			<?php foreach ( $this->audit_results() as $audit ) : ?><tr><th><?php echo esc_html( $audit[0] ); ?></th><td><?php echo esc_html( $audit[1] ); ?></td><td><?php echo esc_html( $audit[2] ); ?></td></tr><?php endforeach; ?>
+			</tbody></table>
+			<p><a class="button" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security-events' ) ); ?>"><?php esc_html_e( 'Otwórz dziennik zdarzeń', 'wp-security' ); ?></a></p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:12px 0">
+				<input type="hidden" name="action" value="wp_security_integrity_scan"><?php wp_nonce_field( 'wp_security_integrity_scan' ); ?>
+				<?php submit_button( __( 'Uruchom skan integralności plików', 'wp-security' ), 'secondary', 'submit', false ); ?>
+			</form>
+			<?php $scan = get_transient( 'wp_security_integrity_results' ); if ( false !== $scan ) : ?>
+				<div class="notice notice-<?php echo empty( $scan ) ? 'success' : 'warning'; ?>"><p><strong><?php echo empty( $scan ) ? esc_html__( 'Nie wykryto rozbieżności w sprawdzonych pozycjach.', 'wp-security' ) : esc_html( sprintf( 'Wykryto pozycji wymagających sprawdzenia: %d.', count( $scan ) ) ); ?></strong></p>
+				<?php if ( $scan ) : ?><ul><?php foreach ( $scan as $item ) : ?><li><code><?php echo esc_html( $item ); ?></code></li><?php endforeach; ?></ul><?php endif; ?>
+				<p><?php esc_html_e( 'To kontrola integralności i podejrzanych rozszerzeń, nie pełny skaner malware.', 'wp-security' ); ?></p></div>
+			<?php endif; ?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="confirm"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><input type="hidden" name="user_id" value="<?php echo esc_attr( $user->ID ); ?>"><?php submit_button( __( 'Potwierdź i włącz 2FA', 'wp-security' ), 'primary', 'submit', false ); ?></form><?php endif; ?>
+		<?php else : ?><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="disable"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Wyłącz 2FA dla tego konta', 'wp-security' ), 'delete', 'submit', false ); ?></form><?php endif; ?>
+		</td></tr></table>
+		<?php
+	}
+
+	public function handle_2fa_setup() {
+		if ( ! current_user_can( 'manage_options' ) ) { wp_die( esc_html__( 'Brak uprawnień.', 'wp-security' ) ); }
+		check_admin_referer( 'wp_security_2fa_setup' );
+		$user_id = get_current_user_id();
+		$mode = isset( $_POST['mode'] ) ? sanitize_key( wp_unslash( $_POST['mode'] ) ) : '';
+		if ( 'begin' === $mode ) {
+			$secret = $this->base32_encode_secret( random_bytes( 20 ) );
+			update_user_meta( $user_id, '_wp_security_totp_pending', $secret );
+		} elseif ( 'confirm' === $mode ) {
+			$secret = get_user_meta( $user_id, '_wp_security_totp_pending', true );
+			$code = isset( $_POST['totp_code'] ) ? sanitize_text_field( wp_unslash( $_POST['totp_code'] ) ) : '';
+			if ( ! $secret || ! $this->verify_totp_code( $secret, $code ) || ! $this->store_totp_secret( $user_id, $secret ) ) {
+				wp_die( esc_html__( 'Kod jest nieprawidłowy lub szyfrowanie nie jest dostępne. Spróbuj ponownie.', 'wp-security' ) );
+			}
+			delete_user_meta( $user_id, '_wp_security_totp_pending' );
+			$recovery = array();
+			$hashes = array();
+			for ( $i = 0; $i < 8; $i++ ) { $plain = strtoupper( wp_generate_password( 10, false, false ) ); $recovery[] = $plain; $hashes[] = wp_hash_password( $plain ); }
+			update_user_meta( $user_id, '_wp_security_totp_recovery', $hashes );
+			update_user_meta( $user_id, '_wp_security_totp_enabled', 1 );
+			set_transient( 'wp_security_recovery_once_' . $user_id, $recovery, 5 * MINUTE_IN_SECONDS );
+			$this->log_event( 'admin_2fa_enabled', 'info', 'Administrator włączył 2FA.', $user_id );
+		} elseif ( 'disable' === $mode ) {
+			delete_user_meta( $user_id, '_wp_security_totp_enabled' );
+			delete_user_meta( $user_id, '_wp_security_totp_secret' );
+			delete_user_meta( $user_id, '_wp_security_totp_pending' );
+			delete_user_meta( $user_id, '_wp_security_totp_recovery' );
+			$this->log_event( 'admin_2fa_disabled', 'critical', 'Administrator wyłączył 2FA.', $user_id );
+		}
+		wp_safe_redirect( admin_url( 'profile.php#wp-security-totp' ) );
+		exit;
+	}
+
+	public function verify_admin_totp( $user, $username, $password ) {
+		if ( ! ( $user instanceof WP_User ) || ! isset( $_POST['log'], $_POST['pwd'] ) || ! get_user_meta( $user->ID, '_wp_security_totp_enabled', true ) ) { return $user; }
+		$code = isset( $_POST['wp_security_totp'] ) ? sanitize_text_field( wp_unslash( $_POST['wp_security_totp'] ) ) : '';
+		$secret = $this->totp_secret( $user->ID );
+		if ( $secret && $this->verify_totp_code( $secret, $code ) ) { return $user; }
+		$hashes = get_user_meta( $user->ID, '_wp_security_totp_recovery', true );
+		if ( is_array( $hashes ) && '' !== $code ) {
+			foreach ( $hashes as $index => $hash ) {
+				if ( wp_check_password( strtoupper( $code ), $hash ) ) {
+					unset( $hashes[$index] );
+					update_user_meta( $user->ID, '_wp_security_totp_recovery', array_values( $hashes ) );
+					$this->log_event( 'admin_2fa_recovery_used', 'critical', 'Użyto jednorazowego kodu odzyskiwania.', $user->ID );
+					return $user;
+				}
+			}
+		}
+		return new WP_Error( 'wp_security_2fa_required', __( 'Wprowadź poprawny kod uwierzytelniania dwuskładnikowego.', 'wp-security' ) );
 	}
 
 	/**
@@ -570,6 +941,11 @@ final class WP_Security {
 					</table>
 				</div>
 
+					<h3><?php esc_html_e( 'Dziennik i alerty', 'wp-security' ); ?></h3>
+					<table class="form-table"><tr><th><?php esc_html_e( 'Retencja zdarzeń', 'wp-security' ); ?></th><td><input type="number" min="7" max="365" name="settings[event_retention_days]" value="<?php echo esc_attr( $settings['event_retention_days'] ); ?>" class="small-text"> <?php esc_html_e( 'dni (maks. 2000 wpisów)', 'wp-security' ); ?></td></tr>
+					<tr><th><?php esc_html_e( 'Powiadomienia e-mail', 'wp-security' ); ?></th><td><label><input type="checkbox" name="settings[email_alerts_enabled]" value="1" <?php checked( ! empty( $settings['email_alerts_enabled'] ) ); ?>> <?php esc_html_e( 'Wysyłaj alerty o zdarzeniach ostrzegawczych i krytycznych', 'wp-security' ); ?></label><p><input type="email" name="settings[alert_email]" class="regular-text" value="<?php echo esc_attr( $settings['alert_email'] ); ?>" placeholder="<?php echo esc_attr( get_option( 'admin_email' ) ); ?>"></p><p class="description"><?php esc_html_e( 'Alerty są ograniczane do jednego na typ zdarzenia na 15 minut.', 'wp-security' ); ?></p></td></tr></table>
+				</div>
+
 				<div id="wp-security-panel-captcha" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-captcha" hidden>
 					<h2><?php esc_html_e( 'CAPTCHA logowania', 'wp-security' ); ?></h2>
 					<p><?php esc_html_e( 'Ochrona formularza logowania WordPress za pomocą Cloudflare Turnstile. Bez obrazkowych zagadek; weryfikacja odbywa się po stronie serwera.', 'wp-security' ); ?></p>
@@ -654,6 +1030,10 @@ final class WP_Security {
 				} else {
 					$settings[ $key ] = isset( $current[ $key ] ) ? $current[ $key ] : '';
 				}
+			} elseif ( 'alert_email' === $key ) {
+				$settings[ $key ] = isset( $input[ $key ] ) ? sanitize_email( $input[ $key ] ) : '';
+			} elseif ( 'event_retention_days' === $key ) {
+				$settings[ $key ] = max( 7, min( 365, isset( $input[ $key ] ) ? absint( $input[ $key ] ) : absint( $default ) ) );
 			} elseif ( in_array( $key, array( 'brute_force_max_attempts', 'brute_force_window', 'brute_force_lockout' ), true ) ) {
 				$limits = array(
 					'brute_force_max_attempts' => array( 3, 100 ),
