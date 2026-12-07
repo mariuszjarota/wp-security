@@ -957,25 +957,35 @@ final class WP_Security {
 				</div>
 				<script>
 				(function(){
-					var tabs=document.querySelectorAll('.wp-security-tabs [role="tab"]');
-					var panels=document.querySelectorAll('.wp-security-tab-panel');
-					function activate(tab,focus){
-						tabs.forEach(function(item){var active=item===tab;item.setAttribute('aria-selected',active?'true':'false');item.tabIndex=active?0:-1;});
-						panels.forEach(function(panel){panel.hidden=panel.id!==tab.getAttribute('aria-controls');});
-						if(focus){tab.focus();}
-					}
-					tabs.forEach(function(tab,index){
-						tab.addEventListener('click',function(){activate(tab,false);});
-						tab.addEventListener('keydown',function(event){
-							var next=index;
-							if(event.key==='ArrowRight'){next=(index+1)%tabs.length;}
-							else if(event.key==='ArrowLeft'){next=(index+tabs.length-1)%tabs.length;}
-							else if(event.key==='Home'){next=0;}
-							else if(event.key==='End'){next=tabs.length-1;}
-							else{return;}
-							event.preventDefault();activate(tabs[next],true);
+					function initWpSecurityTabs(){
+						var tabs=document.querySelectorAll('.wp-security-tabs [role="tab"]');
+						var panels=document.querySelectorAll('.wp-security-tab-panel');
+						if(!tabs.length||!panels.length){return;}
+						function activate(tab,focus){
+							tabs.forEach(function(item){var active=item===tab;item.setAttribute('aria-selected',active?'true':'false');item.tabIndex=active?0:-1;});
+							panels.forEach(function(panel){panel.hidden=panel.id!==tab.getAttribute('aria-controls');});
+							if(focus){tab.focus();}
+						}
+						tabs.forEach(function(tab,index){
+							tab.addEventListener('click',function(){activate(tab,false);});
+							tab.addEventListener('keydown',function(event){
+								var next=index;
+								if(event.key==='ArrowRight'){next=(index+1)%tabs.length;}
+								else if(event.key==='ArrowLeft'){next=(index+tabs.length-1)%tabs.length;}
+								else if(event.key==='Home'){next=0;}
+								else if(event.key==='End'){next=tabs.length-1;}
+								else{return;}
+								event.preventDefault();activate(tabs[next],true);
+							});
 						});
-					});
+						var selected=Array.prototype.find.call(tabs,function(tab){return tab.getAttribute('aria-selected')==='true';});
+						activate(selected||tabs[0],false);
+					}
+					if(document.readyState==='loading'){
+						document.addEventListener('DOMContentLoaded',initWpSecurityTabs,{once:true});
+					}else{
+						initWpSecurityTabs();
+					}
 				})();
 				</script>
 			<div id="wp-security-panel-overview" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-overview">
