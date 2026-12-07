@@ -83,6 +83,7 @@ jobs:
               if ( ! method_exists( $plugin, $method ) ) { fwrite( STDERR, "Missing security method: " . $method . "\n" ); exit( 1 ); }
             }
             if ( false === has_filter( "authenticate", array( $plugin, "verify_admin_totp" ) ) ) { fwrite( STDERR, "Missing 2FA authentication filter.\n" ); exit( 1 ); }
+            if ( false === has_action( "admin_notices", array( $plugin, "render_2fa_profile" ) ) ) { fwrite( STDERR, "Missing 2FA profile controls.\n" ); exit( 1 ); }
             global $wpdb;
             $table = $wpdb->prefix . "wp_security_events";
             if ( $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $table ) ) !== $table ) { fwrite( STDERR, "Security event table was not installed.\n" ); exit( 1 ); }
