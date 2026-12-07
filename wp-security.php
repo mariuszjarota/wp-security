@@ -344,7 +344,45 @@ final class WP_Security {
 				<input type="hidden" name="action" value="wp_security_save">
 				<?php wp_nonce_field( 'wp_security_save' ); ?>
 
-				<div class="card" style="max-width:820px;padding:18px 22px;margin-top:18px">
+				<style>
+					.wp-security-tabs{display:flex;gap:6px;border-bottom:1px solid #c3c4c7;margin:22px 0 0;max-width:980px}
+					.wp-security-tabs button{appearance:none;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 18px;margin:0 0 -1px;color:#50575e;font-size:14px;font-weight:600;cursor:pointer}
+					.wp-security-tabs button[aria-selected="true"]{color:#2271b1;border-bottom-color:#2271b1}
+					.wp-security-tabs button:focus-visible{outline:2px solid #2271b1;outline-offset:2px}
+					.wp-security-tab-panel{box-sizing:border-box;max-width:980px;padding:20px 24px;margin:16px 0 0}
+					.wp-security-tab-panel[hidden]{display:none}
+					@media(max-width:782px){.wp-security-tabs{overflow-x:auto}.wp-security-tabs button{white-space:nowrap;padding:11px 12px}.wp-security-tab-panel{padding:16px}}
+				</style>
+				<div class="wp-security-tabs" role="tablist" aria-label="<?php esc_attr_e( 'Sekcje ustawień WP Security', 'wp-security' ); ?>">
+					<button type="button" role="tab" id="wp-security-tab-access" aria-controls="wp-security-panel-access" aria-selected="true"><?php esc_html_e( 'Ochrona dostępu', 'wp-security' ); ?></button>
+					<button type="button" role="tab" id="wp-security-tab-captcha" aria-controls="wp-security-panel-captcha" aria-selected="false" tabindex="-1"><?php esc_html_e( 'CAPTCHA logowania', 'wp-security' ); ?></button>
+					<button type="button" role="tab" id="wp-security-tab-info" aria-controls="wp-security-panel-info" aria-selected="false" tabindex="-1"><?php esc_html_e( 'Ograniczanie ujawnianych informacji', 'wp-security' ); ?></button>
+				</div>
+				<script>
+				(function(){
+					var tabs=document.querySelectorAll('.wp-security-tabs [role="tab"]');
+					var panels=document.querySelectorAll('.wp-security-tab-panel');
+					function activate(tab,focus){
+						tabs.forEach(function(item){var active=item===tab;item.setAttribute('aria-selected',active?'true':'false');item.tabIndex=active?0:-1;});
+						panels.forEach(function(panel){panel.hidden=panel.id!==tab.getAttribute('aria-controls');});
+						if(focus){tab.focus();}
+					}
+					tabs.forEach(function(tab,index){
+						tab.addEventListener('click',function(){activate(tab,false);});
+						tab.addEventListener('keydown',function(event){
+							var next=index;
+							if(event.key==='ArrowRight'){next=(index+1)%tabs.length;}
+							else if(event.key==='ArrowLeft'){next=(index+tabs.length-1)%tabs.length;}
+							else if(event.key==='Home'){next=0;}
+							else if(event.key==='End'){next=tabs.length-1;}
+							else{return;}
+							event.preventDefault();activate(tabs[next],true);
+						});
+					});
+				})();
+				</script>
+
+				<div id="wp-security-panel-access" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-access"> 
 					<h2><?php esc_html_e( 'Ochrona dostępu', 'wp-security' ); ?></h2>
 					<table class="form-table" role="presentation">
 						<tr>
@@ -371,7 +409,7 @@ final class WP_Security {
 					</table>
 				</div>
 
-				<div class="card" style="max-width:820px;padding:18px 22px;margin-top:14px">
+				<div id="wp-security-panel-captcha" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-captcha" hidden>
 					<h2><?php esc_html_e( 'CAPTCHA logowania', 'wp-security' ); ?></h2>
 					<p><?php esc_html_e( 'Ochrona formularza logowania WordPress za pomocą Cloudflare Turnstile. Bez obrazkowych zagadek; weryfikacja odbywa się po stronie serwera.', 'wp-security' ); ?></p>
 					<table class="form-table" role="presentation">
@@ -393,7 +431,7 @@ final class WP_Security {
 					</table>
 				</div>
 
-				<div class="card" style="max-width:820px;padding:18px 22px;margin-top:14px">
+				<div id="wp-security-panel-info" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-info" hidden>
 					<h2><?php esc_html_e( 'Ograniczanie ujawnianych informacji', 'wp-security' ); ?></h2>
 					<table class="form-table" role="presentation">
 						<tr>
