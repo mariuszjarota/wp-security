@@ -635,12 +635,27 @@ final class WP_Security {
 
 	private function audit_results() {
 		$results = array();
+		$settings = $this->settings();
+		$results[] = array( 'Blokada XML-RPC', ! empty( $settings['block_xmlrpc'] ) ? 'Aktywna' : 'Wyłączona', 'Blokuje cały endpoint XML-RPC.' );
+		$results[] = array( 'Ograniczenie REST API użytkowników', ! empty( $settings['restrict_user_rest'] ) ? 'Aktywne' : 'Wyłączone', 'Dotyczy anonimowych żądań do endpointów użytkowników.' );
+		$turnstile_ready = ! empty( $settings['turnstile_enabled'] ) && '' !== $this->turnstile_site_key() && '' !== $this->turnstile_secret_key();
+		$results[] = array( 'CAPTCHA Turnstile', $turnstile_ready ? 'Aktywna i skonfigurowana' : ( ! empty( $settings['turnstile_enabled'] ) ? 'Włączona, ale niekompletna' : 'Wyłączona' ), 'Ochrona standardowego formularza logowania.' );
+		$results[] = array( 'Ochrona brute force', ! empty( $settings['brute_force_enabled'] ) && !( defined( 'WP_SECURITY_DISABLE_BRUTE_FORCE' ) && WP_SECURITY_DISABLE_BRUTE_FORCE ) ? 'Aktywna' : 'Wyłączona', 'Limit prób oparty o REMOTE_ADDR.' );
+		$results[] = array( 'Awaryjne wyłączenie 2FA', ( defined( 'WP_SECURITY_DISABLE_2FA' ) && WP_SECURITY_DISABLE_2FA ) ? 'Aktywne' : 'Nieaktywne', 'Stała WP_SECURITY_DISABLE_2FA tymczasowo pomija weryfikację TOTP.' );
 		$results[] = array( 'HTTPS', is_ssl() ? 'OK' : 'Ostrzeżenie', is_ssl() ? 'Strona jest obsługiwana przez HTTPS.' : 'WordPress nie wykrywa HTTPS; sprawdź certyfikat i konfigurację proxy.' );
 		$results[] = array( 'WP_DEBUG', ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ? 'Ostrzeżenie' : 'OK', ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ? 'WP_DEBUG jest włączony.' : 'WP_DEBUG jest wyłączony lub nieustawiony.' );
 		$results[] = array( 'WP_DEBUG_DISPLAY', ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ) ? 'Ostrzeżenie' : 'OK', ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ) ? 'Błędy mogą być wyświetlane odwiedzającym.' : 'Wyświetlanie błędów jest wyłączone lub nieustawione.' );
 		$results[] = array( 'DISALLOW_FILE_EDIT', ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? 'OK' : 'Zalecenie', ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? 'Edytor plików w panelu jest zablokowany.' : 'Rozważ dodanie DISALLOW_FILE_EDIT=true do wp-config.php.' );
 		$results[] = array( 'Automatyczne aktualizacje', ( defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED ) ? 'Ostrzeżenie' : 'OK', ( defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED ) ? 'Automatyczne aktualizacje są wyłączone.' : 'Brak globalnej blokady automatycznych aktualizacji.' );
 		$results[] = array( 'Wersja WordPress', get_bloginfo( 'version' ), 'Aktualna wersja rdzenia WordPress.' );
+		$core_updates = get_site_transient( 'update_core' );
+		$core_update_count = 0;
+		if ( $core_updates && ! empty( $core_updates->updates ) && is_array( $core_updates->updates ) ) {
+			foreach ( $core_updates->updates as $core_update ) {
+				if ( isset( $core_update->response ) && 'upgrade' === $core_update->response ) { $core_update_count++; }
+			}
+		}
+		$results[] = array( 'Aktualizacje rdzenia', $core_update_count ? 'Dostępna aktualizacja' : 'Brak wykrytych', 'Liczba aktualizacji w zapisanym raporcie WordPressa.' );
 		$plugin_updates = get_site_transient( 'update_plugins' );
 		$plugin_count = ( $plugin_updates && ! empty( $plugin_updates->response ) && is_array( $plugin_updates->response ) ) ? count( $plugin_updates->response ) : 0;
 		$theme_updates = get_site_transient( 'update_themes' );
