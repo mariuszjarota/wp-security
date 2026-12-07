@@ -639,7 +639,7 @@ final class WP_Security {
 		$results[] = array( 'Wersja WordPress', get_bloginfo( 'version' ), 'Aktualna wersja rdzenia WordPress.' );
 		$results[] = array( 'Wersja PHP', PHP_VERSION, 'Wersja środowiska PHP.' );
 		$results[] = array( 'Uprawnienia katalogu uploads', wp_is_writable( WP_CONTENT_DIR . '/uploads' ) ? 'Zapisywalny' : 'Nieznane / brak zapisu', 'Katalog uploads powinien umożliwiać zapis WordPressowi, ale nie wykonywanie skryptów przez serwer WWW.' );
-		$admins = get_users( array( 'role' => 'Administrator', 'fields' => 'ID' ) );
+		$admins = get_users( array( 'role' => 'administrator', 'fields' => 'ID' ) );
 		$without_2fa = 0;
 		foreach ( $admins as $admin_id ) {
 			if ( ! get_user_meta( $admin_id, '_wp_security_totp_enabled', true ) ) {
@@ -656,6 +656,7 @@ final class WP_Security {
 		}
 		check_admin_referer( 'wp_security_integrity_scan' );
 		$results = array();
+		require_once ABSPATH . 'wp-admin/includes/update.php';
 		if ( function_exists( 'get_core_checksums' ) ) {
 			$checksums = get_core_checksums( get_bloginfo( 'version' ), get_locale() );
 			if ( is_array( $checksums ) ) {
@@ -743,36 +744,31 @@ final class WP_Security {
 	}
 
 	public function render_2fa_profile( $user ) {
-		if ( ! current_user_can( 'manage_options' ) || (int) get_current_user_id() !== (int) $user->ID ) { return; }
-		$active = get_user_meta( $user->ID, '_wp_security_totp_enabled', true );
+		if ( ! current_user_can( 'manage_options' ) || (int) get_current_user_id() !== (int) $user->ID ) {
+			return;
+		}
+		$active  = get_user_meta( $user->ID, '_wp_security_totp_enabled', true );
 		$pending = get_user_meta( $user->ID, '_wp_security_totp_pending', true );
-		$codes = get_transient( 'wp_security_recovery_once_' . $user->ID );
-		if ( $codes ) { delete_transient( 'wp_security_recovery_once_' . $user->ID ); }
+		$codes   = get_transient( 'wp_security_recovery_once_' . $user->ID );
+		if ( $codes ) {
+			delete_transient( 'wp_security_recovery_once_' . $user->ID );
+		}
 		?>
-		<h2><?php esc_html_e( 'WP Security — uwierzytelnianie dwuskładnikowe', 'wp-security' ); ?></h2>
+		<h2 id="wp-security-totp"><?php esc_html_e( 'WP Security — uwierzytelnianie dwuskładnikowe', 'wp-security' ); ?></h2>
 		<table class="form-table"><tr><th><?php esc_html_e( 'Status 2FA', 'wp-security' ); ?></th><td>
-		<?php if ( $active ) : ?><p><strong><?php esc_html_e( 'Aktywne', 'wp-security' ); ?></strong></p>
-		<?php else : ?><p><?php esc_html_e( 'Nieaktywne. Włącz 2FA dla tego konta administratora.', 'wp-security' ); ?></p><?php endif; ?>
-		<?php if ( $codes ) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e( 'Zapisz kody odzyskiwania — zostaną pokazane tylko raz:', 'wp-security' ); ?></strong></p><code><?php echo esc_html( implode( '  ', $codes ) ); ?></code></div><?php endif; ?>
-		<?php if ( ! $active ) : ?>
-			<?php if ( ! $pending ) : ?><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="begin"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Rozpocznij konfigurację 2FA', 'wp-security' ), 'secondary', 'submit', false ); ?></form>
-			<?php else : ?><p><?php esc_html_e( 'Dodaj ten klucz do aplikacji TOTP (np. Aegis, 2FAS lub Google Authenticator), a następnie potwierdź kodem:', 'wp-security' ); ?></p><p><code><?php echo esc_html( $pending ); ?></code></p>
-			<h2><?php esc_html_e( 'Przegląd bezpieczeństwa', 'wp-security' ); ?></h2>
-			<table class="widefat striped" style="max-width:980px"><tbody>
-			<?php foreach ( $this->audit_results() as $audit ) : ?><tr><th><?php echo esc_html( $audit[0] ); ?></th><td><?php echo esc_html( $audit[1] ); ?></td><td><?php echo esc_html( $audit[2] ); ?></td></tr><?php endforeach; ?>
-			</tbody></table>
-			<p><a class="button" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security-events' ) ); ?>"><?php esc_html_e( 'Otwórz dziennik zdarzeń', 'wp-security' ); ?></a></p>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:12px 0">
-				<input type="hidden" name="action" value="wp_security_integrity_scan"><?php wp_nonce_field( 'wp_security_integrity_scan' ); ?>
-				<?php submit_button( __( 'Uruchom skan integralności plików', 'wp-security' ), 'secondary', 'submit', false ); ?>
-			</form>
-			<?php $scan = get_transient( 'wp_security_integrity_results' ); if ( false !== $scan ) : ?>
-				<div class="notice notice-<?php echo empty( $scan ) ? 'success' : 'warning'; ?>"><p><strong><?php echo empty( $scan ) ? esc_html__( 'Nie wykryto rozbieżności w sprawdzonych pozycjach.', 'wp-security' ) : esc_html( sprintf( 'Wykryto pozycji wymagających sprawdzenia: %d.', count( $scan ) ) ); ?></strong></p>
-				<?php if ( $scan ) : ?><ul><?php foreach ( $scan as $item ) : ?><li><code><?php echo esc_html( $item ); ?></code></li><?php endforeach; ?></ul><?php endif; ?>
-				<p><?php esc_html_e( 'To kontrola integralności i podejrzanych rozszerzeń, nie pełny skaner malware.', 'wp-security' ); ?></p></div>
+		<?php if ( $active ) : ?>
+			<p><strong><?php esc_html_e( 'Aktywne', 'wp-security' ); ?></strong></p>
+			<?php if ( $codes ) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e( 'Zapisz kody odzyskiwania — zostaną pokazane tylko raz:', 'wp-security' ); ?></strong></p><code><?php echo esc_html( implode( '  ', $codes ) ); ?></code></div><?php endif; ?>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="disable"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Wyłącz 2FA dla tego konta', 'wp-security' ), 'delete', 'submit', false ); ?></form>
+		<?php else : ?>
+			<p><?php esc_html_e( 'Nieaktywne. Włącz 2FA dla tego konta administratora.', 'wp-security' ); ?></p>
+			<?php if ( ! $pending ) : ?>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="begin"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Rozpocznij konfigurację 2FA', 'wp-security' ), 'secondary', 'submit', false ); ?></form>
+			<?php else : ?>
+				<p><?php esc_html_e( 'Dodaj ten klucz do aplikacji TOTP (np. Aegis, 2FAS lub Google Authenticator), a następnie potwierdź kodem:', 'wp-security' ); ?></p><p><code><?php echo esc_html( $pending ); ?></code></p>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="confirm"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><?php submit_button( __( 'Potwierdź i włącz 2FA', 'wp-security' ), 'primary', 'submit', false ); ?></form>
 			<?php endif; ?>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="confirm"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><input type="hidden" name="user_id" value="<?php echo esc_attr( $user->ID ); ?>"><?php submit_button( __( 'Potwierdź i włącz 2FA', 'wp-security' ), 'primary', 'submit', false ); ?></form><?php endif; ?>
-		<?php else : ?><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="disable"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Wyłącz 2FA dla tego konta', 'wp-security' ), 'delete', 'submit', false ); ?></form><?php endif; ?>
+		<?php endif; ?>
 		</td></tr></table>
 		<?php
 	}
@@ -859,6 +855,21 @@ final class WP_Security {
 				<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Ustawienia zostały zapisane.', 'wp-security' ); ?></p></div>
 			<?php endif; ?>
 
+			<h2><?php esc_html_e( 'Przegląd bezpieczeństwa', 'wp-security' ); ?></h2>
+			<table class="widefat striped" style="max-width:980px"><tbody>
+			<?php foreach ( $this->audit_results() as $audit ) : ?><tr><th><?php echo esc_html( $audit[0] ); ?></th><td><?php echo esc_html( $audit[1] ); ?></td><td><?php echo esc_html( $audit[2] ); ?></td></tr><?php endforeach; ?>
+			</tbody></table>
+			<p><a class="button" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security-events' ) ); ?>"><?php esc_html_e( 'Otwórz dziennik zdarzeń', 'wp-security' ); ?></a></p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:12px 0">
+				<input type="hidden" name="action" value="wp_security_integrity_scan"><?php wp_nonce_field( 'wp_security_integrity_scan' ); ?>
+				<?php submit_button( __( 'Uruchom skan integralności plików', 'wp-security' ), 'secondary', 'submit', false ); ?>
+			</form>
+			<?php $scan = get_transient( 'wp_security_integrity_results' ); if ( false !== $scan ) : ?>
+				<div class="notice notice-<?php echo empty( $scan ) ? 'success' : 'warning'; ?>"><p><strong><?php echo empty( $scan ) ? esc_html__( 'Nie wykryto rozbieżności w sprawdzonych pozycjach.', 'wp-security' ) : esc_html( sprintf( 'Wykryto pozycji wymagających sprawdzenia: %d.', count( $scan ) ) ); ?></strong></p>
+				<?php if ( $scan ) : ?><ul><?php foreach ( $scan as $item ) : ?><li><code><?php echo esc_html( $item ); ?></code></li><?php endforeach; ?></ul><?php endif; ?>
+				<p><?php esc_html_e( 'To kontrola integralności i podejrzanych rozszerzeń, nie pełny skaner malware.', 'wp-security' ); ?></p></div>
+			<?php endif; ?>
+
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="wp_security_save">
 				<?php wp_nonce_field( 'wp_security_save' ); ?>
@@ -939,7 +950,6 @@ final class WP_Security {
 							</td>
 						</tr>
 					</table>
-				</div>
 
 					<h3><?php esc_html_e( 'Dziennik i alerty', 'wp-security' ); ?></h3>
 					<table class="form-table"><tr><th><?php esc_html_e( 'Retencja zdarzeń', 'wp-security' ); ?></th><td><input type="number" min="7" max="365" name="settings[event_retention_days]" value="<?php echo esc_attr( $settings['event_retention_days'] ); ?>" class="small-text"> <?php esc_html_e( 'dni (maks. 2000 wpisów)', 'wp-security' ); ?></td></tr>
