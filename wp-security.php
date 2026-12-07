@@ -460,8 +460,9 @@ final class WP_Security {
 		$count++;
 
 		set_transient( $key, $count, $window );
-		if ( $count >= $limit ) {
+		if ( $count >= $limit && false === get_transient( $key . '_blocked' ) ) {
 			set_transient( $key . '_blocked', 1, $lockout );
+			$this->log_event( 'login_rate_limit_triggered', 'critical', 'Adres IP osiągnął limit nieudanych logowań i został czasowo zablokowany.' );
 		}
 	}
 
