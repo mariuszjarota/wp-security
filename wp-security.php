@@ -681,6 +681,26 @@ final class WP_Security {
 
 
 	/**
+	 * Render a consistent accessible toggle for a boolean plugin setting.
+	 */
+	private function render_setting_toggle( $name, $checked, $label, $description = '' ) {
+		$id = 'wp-security-toggle-' . sanitize_html_class( str_replace( array( '[', ']' ), '-', $name ) );
+		?>
+		<div class="wp-security-setting-control">
+			<label class="wp-security-toggle" for="<?php echo esc_attr( $id ); ?>">
+				<span class="screen-reader-text"><?php echo esc_html( $label ); ?></span>
+				<input type="hidden" name="<?php echo esc_attr( $name ); ?>" value="0">
+				<input type="checkbox" id="<?php echo esc_attr( $id ); ?>" name="<?php echo esc_attr( $name ); ?>" value="1" <?php checked( $checked ); ?>>
+				<span class="wp-security-toggle-track" aria-hidden="true"></span>
+			</label>
+			<span class="wp-security-setting-label"><?php echo esc_html( $label ); ?></span>
+			<?php if ( '' !== $description ) : ?><p class="description"><?php echo esc_html( $description ); ?></p><?php endif; ?>
+		</div>
+		<?php
+	}
+
+
+	/**
 	 * Safely repair supported wp-config.php constants from the administration panel.
 	 */
 	public function repair_config_setting() {
@@ -1226,6 +1246,21 @@ final class WP_Security {
 			<?php endif; ?>
 
 				<style>
+					.wp-security-setting-control{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:2px 0 8px}
+					.wp-security-setting-control .description{flex-basis:100%;margin:0 0 0 58px}
+					.wp-security-setting-label{font-weight:500;line-height:1.55;max-width:760px}
+					.wp-security-toggle{position:relative;display:inline-flex;align-items:center;flex:0 0 46px;width:46px;height:26px;margin:0;cursor:pointer}
+					.wp-security-toggle input{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+					.wp-security-toggle-track{display:block;width:46px;height:26px;border-radius:20px;background:#8c8f94;position:relative;transition:background .18s ease;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+					.wp-security-toggle-track:after{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .18s ease}
+					.wp-security-toggle input:checked + .wp-security-toggle-track{background:#16834a}
+					.wp-security-toggle input:checked + .wp-security-toggle-track:after{transform:translateX(20px)}
+					.wp-security-toggle input:focus-visible + .wp-security-toggle-track{outline:2px solid #2271b1;outline-offset:3px}
+					.wp-security-toggle:hover .wp-security-toggle-track{filter:brightness(.96)}
+					.wp-security-tab-panel .form-table th{width:230px;padding-top:22px}
+					.wp-security-tab-panel .form-table td{padding-top:18px;padding-bottom:18px}
+					.wp-security-tab-panel .form-table tr+tr{border-top:1px solid #f0f0f1}
+					.wp-security-tab-panel .form-table .description{line-height:1.55}
 					.wp-security-tabs{display:flex;gap:6px;border-bottom:1px solid #c3c4c7;margin:22px 0 0;max-width:980px}
 					.wp-security-tabs button{appearance:none;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 18px;margin:0 0 -1px;color:#50575e;font-size:14px;font-weight:600;cursor:pointer}
 					.wp-security-tabs button[aria-selected="true"]{color:#2271b1;border-bottom-color:#2271b1}
@@ -1394,28 +1429,28 @@ final class WP_Security {
 						<tr>
 							<th scope="row"><?php esc_html_e( 'XML-RPC', 'wp-security' ); ?></th>
 							<td>
-								<label><input type="checkbox" name="settings[block_xmlrpc]" value="1" <?php checked( ! empty( $settings['block_xmlrpc'] ) ); ?>> <?php esc_html_e( 'Całkowicie blokuj żądania do xmlrpc.php (HTTP 403)', 'wp-security' ); ?></label>
+								<?php $this->render_setting_toggle( 'settings[block_xmlrpc]', ! empty( $settings['block_xmlrpc'] ), __( 'Całkowicie blokuj żądania do xmlrpc.php (HTTP 403)', 'wp-security' ) ); ?>
 								<p class="description"><?php esc_html_e( 'Blokuje cały endpoint, w tym system.multicall i metody pingback. Wyłącz tę opcję tylko wtedy, gdy świadomie korzystasz z usługi wymagającej XML-RPC.', 'wp-security' ); ?></p>
 							</td>
 						</tr>
 						<tr>
 							<th scope="row"><?php esc_html_e( 'Pingback', 'wp-security' ); ?></th>
 							<td>
-								<label><input type="checkbox" name="settings[disable_pingbacks]" value="1" <?php checked( ! empty( $settings['disable_pingbacks'] ) ); ?>> <?php esc_html_e( 'Usuń metody pingback z XML-RPC', 'wp-security' ); ?></label>
+								<?php $this->render_setting_toggle( 'settings[disable_pingbacks]', ! empty( $settings['disable_pingbacks'] ), __( 'Usuń metody pingback z XML-RPC', 'wp-security' ) ); ?>
 								<p class="description"><?php esc_html_e( 'Dodatkowa ochrona, jeśli XML-RPC zostanie celowo ponownie włączone.', 'wp-security' ); ?></p>
 							</td>
 						</tr>
 						<tr>
 							<th scope="row"><?php esc_html_e( 'Wyliczanie użytkowników', 'wp-security' ); ?></th>
 							<td>
-								<label><input type="checkbox" name="settings[restrict_user_rest]" value="1" <?php checked( ! empty( $settings['restrict_user_rest'] ) ); ?>> <?php esc_html_e( 'Zablokuj anonimowy dostęp do listy użytkowników REST API', 'wp-security' ); ?></label>
+								<?php $this->render_setting_toggle( 'settings[restrict_user_rest]', ! empty( $settings['restrict_user_rest'] ), __( 'Zablokuj anonimowy dostęp do listy użytkowników REST API', 'wp-security' ) ); ?>
 								<p class="description"><?php esc_html_e( 'Dotyczy /wp-json/wp/v2/users oraz pojedynczych endpointów użytkowników. Zalogowani użytkownicy nie są blokowani przez tę regułę.', 'wp-security' ); ?></p>
 							</td>
 						</tr>
 						<tr>
 							<th scope="row"><?php esc_html_e( 'Ochrona przed brute force', 'wp-security' ); ?></th>
 							<td>
-								<label><input type="checkbox" name="settings[brute_force_enabled]" value="1" <?php checked( ! empty( $settings['brute_force_enabled'] ) ); ?>> <?php esc_html_e( 'Włącz czasowe blokowanie adresów IP po wielu nieudanych logowaniach', 'wp-security' ); ?></label>
+								<?php $this->render_setting_toggle( 'settings[brute_force_enabled]', ! empty( $settings['brute_force_enabled'] ), __( 'Włącz czasowe blokowanie adresów IP po wielu nieudanych logowaniach', 'wp-security' ) ); ?>
 								<p class="description"><?php esc_html_e( 'Ochrona korzysta z adresu REMOTE_ADDR i nie ufa nagłówkom X-Forwarded-For. Za reverse proxy wszystkie próby mogą pochodzić z adresu proxy — skonfiguruj wtedy zaufane IP na serwerze lub wyłącz tę funkcję do czasu poprawnej konfiguracji.', 'wp-security' ); ?></p>
 								<p>
 									<label><?php esc_html_e( 'Maksymalna liczba prób', 'wp-security' ); ?> <input type="number" min="3" max="100" name="settings[brute_force_max_attempts]" value="<?php echo esc_attr( $settings['brute_force_max_attempts'] ); ?>" class="small-text"></label>
@@ -1429,7 +1464,7 @@ final class WP_Security {
 
 					<h3><?php esc_html_e( 'Dziennik i alerty', 'wp-security' ); ?></h3>
 					<table class="form-table"><tr><th><?php esc_html_e( 'Retencja zdarzeń', 'wp-security' ); ?></th><td><input type="number" min="7" max="365" name="settings[event_retention_days]" value="<?php echo esc_attr( $settings['event_retention_days'] ); ?>" class="small-text"> <?php esc_html_e( 'dni (maks. 2000 wpisów)', 'wp-security' ); ?></td></tr>
-					<tr><th><?php esc_html_e( 'Powiadomienia e-mail', 'wp-security' ); ?></th><td><label><input type="checkbox" name="settings[email_alerts_enabled]" value="1" <?php checked( ! empty( $settings['email_alerts_enabled'] ) ); ?>> <?php esc_html_e( 'Wysyłaj alerty o zdarzeniach ostrzegawczych i krytycznych', 'wp-security' ); ?></label><p><input type="email" name="settings[alert_email]" class="regular-text" value="<?php echo esc_attr( $settings['alert_email'] ); ?>" placeholder="<?php echo esc_attr( get_option( 'admin_email' ) ); ?>"></p><p class="description"><?php esc_html_e( 'Alerty są ograniczane do jednego na typ zdarzenia na 15 minut.', 'wp-security' ); ?></p></td></tr></table>
+					<tr><th><?php esc_html_e( 'Powiadomienia e-mail', 'wp-security' ); ?></th><td><?php $this->render_setting_toggle( 'settings[email_alerts_enabled]', ! empty( $settings['email_alerts_enabled'] ), __( 'Wysyłaj alerty o zdarzeniach ostrzegawczych i krytycznych', 'wp-security' ) ); ?><p><input type="email" name="settings[alert_email]" class="regular-text" value="<?php echo esc_attr( $settings['alert_email'] ); ?>" placeholder="<?php echo esc_attr( get_option( 'admin_email' ) ); ?>"></p><p class="description"><?php esc_html_e( 'Alerty są ograniczane do jednego na typ zdarzenia na 15 minut.', 'wp-security' ); ?></p></td></tr></table>
 				</div>
 
 				<div id="wp-security-panel-captcha" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-captcha" hidden>
@@ -1439,7 +1474,7 @@ final class WP_Security {
 						<tr>
 							<th scope="row"><?php esc_html_e( 'Cloudflare Turnstile', 'wp-security' ); ?></th>
 							<td>
-								<label><input type="checkbox" name="settings[turnstile_enabled]" value="1" <?php checked( ! empty( $settings['turnstile_enabled'] ) ); ?>> <?php esc_html_e( 'Włącz CAPTCHA na standardowym ekranie logowania WordPress', 'wp-security' ); ?></label>
+								<?php $this->render_setting_toggle( 'settings[turnstile_enabled]', ! empty( $settings['turnstile_enabled'] ), __( 'Włącz CAPTCHA na standardowym ekranie logowania WordPress', 'wp-security' ) ); ?>
 								<p class="description"><?php esc_html_e( 'Po włączeniu brak poprawnego tokenu CAPTCHA zablokuje logowanie. Przy awarii usługi weryfikacja działa fail-closed, czyli logowanie zostanie zablokowane.', 'wp-security' ); ?></p>
 							</td>
 						</tr>
@@ -1470,12 +1505,12 @@ final class WP_Security {
 					<table class="form-table" role="presentation">
 						<tr>
 							<th scope="row"><?php esc_html_e( 'Generator WordPressa', 'wp-security' ); ?></th>
-							<td><label><input type="checkbox" name="settings[hide_generator]" value="1" <?php checked( ! empty( $settings['hide_generator'] ) ); ?>> <?php esc_html_e( 'Usuń znacznik generatora WordPress z wyjścia', 'wp-security' ); ?></label></td>
+							<td><?php $this->render_setting_toggle( 'settings[hide_generator]', ! empty( $settings['hide_generator'] ), __( 'Usuń znacznik generatora WordPress z wyjścia', 'wp-security' ) ); ?></td>
 						</tr>
 						<tr>
 							<th scope="row"><?php esc_html_e( 'Nagłówki HTTP', 'wp-security' ); ?></th>
 							<td>
-								<label><input type="checkbox" name="settings[security_headers]" value="1" <?php checked( ! empty( $settings['security_headers'] ) ); ?>> <?php esc_html_e( 'Dodawaj X-Content-Type-Options, Referrer-Policy i X-Frame-Options', 'wp-security' ); ?></label>
+								<?php $this->render_setting_toggle( 'settings[security_headers]', ! empty( $settings['security_headers'] ), __( 'Dodawaj X-Content-Type-Options, Referrer-Policy i X-Frame-Options', 'wp-security' ) ); ?>
 								<p class="description"><?php esc_html_e( 'Nie włącza HSTS ani CSP automatycznie. HSTS najlepiej skonfigurować na serwerze po potwierdzeniu poprawnego HTTPS całej domeny.', 'wp-security' ); ?></p>
 							</td>
 						</tr>
