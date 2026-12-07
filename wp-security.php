@@ -853,6 +853,9 @@ final class WP_Security {
 	}
 
 	public function verify_admin_totp( $user, $username, $password ) {
+		if ( defined( 'WP_SECURITY_DISABLE_2FA' ) && WP_SECURITY_DISABLE_2FA ) {
+			return $user;
+		}
 		if ( ! ( $user instanceof WP_User ) || ! isset( $_POST['log'], $_POST['pwd'] ) || ! get_user_meta( $user->ID, '_wp_security_totp_enabled', true ) ) {
 			return $user;
 		}
