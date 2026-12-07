@@ -1685,7 +1685,7 @@ final class WP_Security {
 									.catch(function () { showMessage('Nie udało się otrzymać odpowiedzi z serwera WordPress.', false); })
 									.finally(function () { button.disabled = false; });
 								},
-								error-callback: function () {
+								'error-callback': function () {
 									showMessage('Widget Turnstile zgłosił błąd. Sprawdź Site key, domenę i połączenie z Cloudflare.', false);
 									button.disabled = false;
 								}
