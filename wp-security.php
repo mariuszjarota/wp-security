@@ -39,6 +39,10 @@ final class WP_Security {
 		'turnstile_enabled'     => 0,
 		'turnstile_site_key'    => '',
 		'turnstile_secret_key'  => '',
+		'brute_force_enabled'  => 1,
+		'brute_force_max_attempts' => 10,
+		'brute_force_window'    => 15,
+		'brute_force_lockout'   => 15,
 	);
 
 	/**
@@ -68,6 +72,9 @@ final class WP_Security {
 		add_action( 'login_enqueue_scripts', array( $this, 'enqueue_turnstile_script' ) );
 		add_action( 'login_form', array( $this, 'render_turnstile_widget' ) );
 		add_filter( 'authenticate', array( $this, 'verify_login_turnstile' ), 1, 3 );
+		add_filter( 'authenticate', array( $this, 'check_login_rate_limit' ), 30, 3 );
+		add_action( 'wp_login_failed', array( $this, 'record_failed_login' ), 10, 2 );
+		add_action( 'wp_login', array( $this, 'clear_login_failures' ), 10, 2 );
 	}
 
 	/**
@@ -354,6 +361,104 @@ final class WP_Security {
 	}
 
 	/**
+	 * Get the direct client IP used for login throttling.
+	 *
+	 * Forwarded headers are deliberately ignored because they are spoofable unless
+	 * a trusted reverse proxy is configured explicitly by the site operator.
+	 *
+	 * @return string
+	 */
+	private function client_ip() {
+		if ( empty( $_SERVER['REMOTE_ADDR'] ) ) {
+			return '';
+		}
+
+		$ip = sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) );
+		return filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : '';
+	}
+
+	/**
+	 * Build the transient key for an IP address without storing the address itself.
+	 *
+	 * @param string $ip Client IP.
+	 * @return string
+	 */
+	private function login_rate_key( $ip ) {
+		return 'wpsec_login_' . hash_hmac( 'sha256', $ip, wp_salt( 'auth' ) );
+	}
+
+	/**
+	 * Check whether the current IP is temporarily blocked from logging in.
+	 *
+	 * @param WP_User|WP_Error|null $user Authentication result.
+	 * @param string               $username Submitted username.
+	 * @param string               $password Submitted password.
+	 * @return WP_User|WP_Error|null
+	 */
+	public function check_login_rate_limit( $user, $username, $password ) {
+		if ( ! $this->enabled( 'brute_force_enabled' ) || ( defined( 'WP_SECURITY_DISABLE_BRUTE_FORCE' ) && WP_SECURITY_DISABLE_BRUTE_FORCE ) || is_wp_error( $user ) ) {
+			return $user;
+		}
+
+		$ip = $this->client_ip();
+		if ( '' === $ip || false === get_transient( $this->login_rate_key( $ip ) . '_blocked' ) ) {
+			return $user;
+		}
+
+		return new WP_Error(
+			'wp_security_login_rate_limited',
+			__( 'Zbyt wiele nieudanych prób logowania. Spróbuj ponownie później.', 'wp-security' )
+		);
+	}
+
+	/**
+	 * Record a failed login attempt and apply a temporary IP lockout at the limit.
+	 *
+	 * @param string   $username Submitted username.
+	 * @param WP_Error $error Authentication error.
+	 */
+	public function record_failed_login( $username, $error = null ) {
+		if ( ! $this->enabled( 'brute_force_enabled' ) || ( defined( 'WP_SECURITY_DISABLE_BRUTE_FORCE' ) && WP_SECURITY_DISABLE_BRUTE_FORCE ) ) {
+			return;
+		}
+
+		$ip = $this->client_ip();
+		if ( '' === $ip ) {
+			return;
+		}
+
+		$settings = $this->settings();
+		$limit    = max( 3, min( 100, absint( $settings['brute_force_max_attempts'] ) ) );
+		$window   = max( 1, min( 1440, absint( $settings['brute_force_window'] ) ) ) * MINUTE_IN_SECONDS;
+		$lockout  = max( 1, min( 10080, absint( $settings['brute_force_lockout'] ) ) ) * MINUTE_IN_SECONDS;
+		$key      = $this->login_rate_key( $ip );
+		$count    = (int) get_transient( $key );
+		$count++;
+
+		set_transient( $key, $count, $window );
+		if ( $count >= $limit ) {
+			set_transient( $key . '_blocked', 1, $lockout );
+		}
+	}
+
+	/**
+	 * Clear the IP failure counter after a successful login.
+	 *
+	 * @param string  $user_login User login.
+	 * @param WP_User $user       Authenticated user.
+	 */
+	public function clear_login_failures( $user_login, $user ) {
+		$ip = $this->client_ip();
+		if ( '' === $ip ) {
+			return;
+		}
+
+		$key = $this->login_rate_key( $ip );
+		delete_transient( $key );
+		delete_transient( $key . '_blocked' );
+	}
+
+	/**
 	 * Add settings page.
 	 */
 	public function admin_menu() {
@@ -449,6 +554,19 @@ final class WP_Security {
 								<p class="description"><?php esc_html_e( 'Dotyczy /wp-json/wp/v2/users oraz pojedynczych endpointów użytkowników. Zalogowani użytkownicy nie są blokowani przez tę regułę.', 'wp-security' ); ?></p>
 							</td>
 						</tr>
+						<tr>
+							<th scope="row"><?php esc_html_e( 'Ochrona przed brute force', 'wp-security' ); ?></th>
+							<td>
+								<label><input type="checkbox" name="settings[brute_force_enabled]" value="1" <?php checked( ! empty( $settings['brute_force_enabled'] ) ); ?>> <?php esc_html_e( 'Włącz czasowe blokowanie adresów IP po wielu nieudanych logowaniach', 'wp-security' ); ?></label>
+								<p class="description"><?php esc_html_e( 'Ochrona korzysta z adresu REMOTE_ADDR i nie ufa nagłówkom X-Forwarded-For. Za reverse proxy wszystkie próby mogą pochodzić z adresu proxy — skonfiguruj wtedy zaufane IP na serwerze lub wyłącz tę funkcję do czasu poprawnej konfiguracji.', 'wp-security' ); ?></p>
+								<p>
+									<label><?php esc_html_e( 'Maksymalna liczba prób', 'wp-security' ); ?> <input type="number" min="3" max="100" name="settings[brute_force_max_attempts]" value="<?php echo esc_attr( $settings['brute_force_max_attempts'] ); ?>" class="small-text"></label>
+									<label><?php esc_html_e( 'Okno zliczania (min)', 'wp-security' ); ?> <input type="number" min="1" max="1440" name="settings[brute_force_window]" value="<?php echo esc_attr( $settings['brute_force_window'] ); ?>" class="small-text"></label>
+									<label><?php esc_html_e( 'Czas blokady (min)', 'wp-security' ); ?> <input type="number" min="1" max="10080" name="settings[brute_force_lockout]" value="<?php echo esc_attr( $settings['brute_force_lockout'] ); ?>" class="small-text"></label>
+								</p>
+								<p class="description"><?php esc_html_e( 'Domyślnie: 10 prób w ciągu 15 minut, następnie blokada na 15 minut. Awaryjnie można wyłączyć limit, definiując WP_SECURITY_DISABLE_BRUTE_FORCE jako true w wp-config.php.', 'wp-security' ); ?></p>
+							</td>
+						</tr>
 					</table>
 				</div>
 
@@ -536,6 +654,14 @@ final class WP_Security {
 				} else {
 					$settings[ $key ] = isset( $current[ $key ] ) ? $current[ $key ] : '';
 				}
+			} elseif ( in_array( $key, array( 'brute_force_max_attempts', 'brute_force_window', 'brute_force_lockout' ), true ) ) {
+				$limits = array(
+					'brute_force_max_attempts' => array( 3, 100 ),
+					'brute_force_window'        => array( 1, 1440 ),
+					'brute_force_lockout'       => array( 1, 10080 ),
+				);
+				$value = isset( $input[ $key ] ) ? absint( $input[ $key ] ) : absint( $default );
+				$settings[ $key ] = max( $limits[ $key ][0], min( $limits[ $key ][1], $value ) );
 			} else {
 				$settings[ $key ] = isset( $input[ $key ] ) && '1' === (string) $input[ $key ] ? 1 : 0;
 			}
