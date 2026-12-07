@@ -75,6 +75,7 @@ final class WP_Security {
 		add_action( 'admin_menu', array( $this, 'admin_menu' ) );
 		add_action( 'wp_dashboard_setup', array( $this, 'register_dashboard_widget' ) );
 		add_action( 'admin_post_wp_security_save', array( $this, 'save_settings' ) );
+		add_action( 'wp_ajax_wp_security_test_turnstile', array( $this, 'ajax_test_turnstile' ) );
 		add_action( 'admin_post_wp_security_repair_config', array( $this, 'repair_config_setting' ) );
 		add_action( 'login_enqueue_scripts', array( $this, 'enqueue_turnstile_script' ) );
 		add_action( 'login_form', array( $this, 'render_turnstile_widget' ) );
@@ -317,6 +318,71 @@ final class WP_Security {
 		})();
 		</script>
 		<?php
+	}
+
+	/**
+	 * Verify a Turnstile token for the administrator's configuration test.
+	 *
+	 * This uses a dedicated action so a test token can never be reused for login.
+	 */
+	public function ajax_test_turnstile() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'message' => __( 'Brak uprawnień do wykonania testu.', 'wp-security' ) ), 403 );
+		}
+
+		check_ajax_referer( 'wp_security_test_turnstile', 'nonce' );
+
+		$site_key = $this->turnstile_site_key();
+		$secret   = $this->turnstile_secret_key();
+		$token    = isset( $_POST['token'] ) ? sanitize_text_field( wp_unslash( $_POST['token'] ) ) : '';
+
+		if ( '' === $site_key || '' === $secret ) {
+			wp_send_json_error( array( 'message' => __( 'Brakuje Site key lub Secret key. Zapisz poprawną konfigurację przed testem.', 'wp-security' ) ), 400 );
+		}
+		if ( '' === $token || strlen( $token ) > 2048 ) {
+			wp_send_json_error( array( 'message' => __( 'Nie otrzymano poprawnego tokenu testowego.', 'wp-security' ) ), 400 );
+		}
+
+		$body = array(
+			'secret'   => $secret,
+			'response' => $token,
+		);
+
+		$response = wp_remote_post(
+			'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+			array(
+				'timeout'             => 8,
+				'redirection'         => 0,
+				'sslverify'           => true,
+				'limit_response_size' => 16384,
+				'body'                => $body,
+			)
+		);
+
+		if ( is_wp_error( $response ) ) {
+			wp_send_json_error( array( 'message' => sprintf( __( 'Nie udało się połączyć z Cloudflare: %s', 'wp-security' ), $response->get_error_message() ) ), 502 );
+		}
+		if ( 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+			wp_send_json_error( array( 'message' => __( 'Cloudflare zwrócił nieprawidłowy status HTTP.', 'wp-security' ) ), 502 );
+		}
+
+		$result = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( ! is_array( $result ) || empty( $result['success'] ) ) {
+			wp_send_json_error( array( 'message' => __( 'Cloudflare odrzucił token. Sprawdź klucze i domenę skonfigurowaną w Turnstile.', 'wp-security' ) ), 400 );
+		}
+
+		$expected_host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		$verified_host = isset( $result['hostname'] ) ? strtolower( (string) $result['hostname'] ) : '';
+		$verified_action = isset( $result['action'] ) ? (string) $result['action'] : '';
+
+		if ( '' === $expected_host || ! hash_equals( $expected_host, $verified_host ) ) {
+			wp_send_json_error( array( 'message' => __( 'Token został zweryfikowany, ale hostname nie pasuje do tej witryny.', 'wp-security' ) ), 400 );
+		}
+		if ( 'wp_security_test' !== $verified_action ) {
+			wp_send_json_error( array( 'message' => __( 'Token został zweryfikowany, ale zwrócona action jest nieprawidłowa.', 'wp-security' ) ), 400 );
+		}
+
+		wp_send_json_success( array( 'message' => __( 'Turnstile działa poprawnie. Token został zweryfikowany przez Cloudflare, a hostname i action są zgodne.', 'wp-security' ) ) );
 	}
 
 	/**
@@ -1547,6 +1613,95 @@ final class WP_Security {
 							</td>
 						</tr>
 					</table>
+					<div class="wp-security-turnstile-test" style="margin-top:20px;padding:18px;background:#f6f7f7;border:1px solid #dcdcde;border-radius:8px">
+						<h3 style="margin-top:0"><?php esc_html_e( 'Test poprawności CAPTCHA', 'wp-security' ); ?></h3>
+						<p><?php esc_html_e( 'Wygeneruj jednorazowy token testowy i sprawdź po stronie serwera, czy Cloudflare go akceptuje oraz czy zgadzają się hostname i action. Test nie wykonuje logowania i nie zmienia ustawień.', 'wp-security' ); ?></p>
+						<p><button type="button" class="button button-secondary" id="wp-security-test-turnstile" data-sitekey="<?php echo esc_attr( $this->turnstile_site_key() ); ?>" data-ajax-url="<?php echo esc_url( admin_url( 'admin-ajax.php' ) ); ?>" data-nonce="<?php echo esc_attr( wp_create_nonce( 'wp_security_test_turnstile' ) ); ?>"><?php esc_html_e( 'Uruchom test CAPTCHA', 'wp-security' ); ?></button></p>
+						<div id="wp-security-turnstile-test-widget" style="margin:12px 0"></div>
+						<div id="wp-security-turnstile-test-result" role="status" aria-live="polite"></div>
+						<p class="description"><?php esc_html_e( 'Przed testem zapisz ustawienia. Test używa osobnej wartości action i nie może zastąpić tokenu wymaganego podczas logowania.', 'wp-security' ); ?></p>
+					</div>
+					<script>
+					(function () {
+						var button = document.getElementById('wp-security-test-turnstile');
+						var widget = document.getElementById('wp-security-turnstile-test-widget');
+						var result = document.getElementById('wp-security-turnstile-test-result');
+						var scriptPromise = null;
+						var widgetId = null;
+						if (!button || !widget || !result) { return; }
+						function showMessage(message, success) {
+							result.textContent = message;
+							result.style.padding = '10px 12px';
+							result.style.borderRadius = '6px';
+							result.style.background = success ? '#edfaef' : '#fcf0f1';
+							result.style.color = success ? '#14532d' : '#8a2424';
+						}
+					function loadTurnstile() {
+						if (window.turnstile) { return Promise.resolve(); }
+						if (scriptPromise) { return scriptPromise; }
+						scriptPromise = new Promise(function (resolve, reject) {
+							var script = document.createElement('script');
+							script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+							script.async = true;
+							script.defer = true;
+							script.onload = resolve;
+							script.onerror = function () { reject(new Error('Nie udało się załadować biblioteki Cloudflare Turnstile.')); };
+							document.head.appendChild(script);
+						});
+						return scriptPromise;
+					}
+					button.addEventListener('click', function () {
+						var siteKey = button.getAttribute('data-sitekey');
+						if (!siteKey) {
+							showMessage('Brak Site key. Zapisz poprawną konfigurację przed testem.', false);
+							return;
+						}
+						button.disabled = true;
+						if (null !== widgetId && window.turnstile) {
+							window.turnstile.remove(widgetId);
+							widgetId = null;
+						}
+						widget.innerHTML = '';
+						result.textContent = 'Ładowanie testu CAPTCHA…';
+						loadTurnstile().then(function () {
+							widgetId = window.turnstile.render(widget, {
+								sitekey: siteKey,
+								action: 'wp_security_test',
+								callback: function (token) {
+									var data = new FormData();
+								data.append('action', 'wp_security_test_turnstile');
+								data.append('nonce', button.getAttribute('data-nonce'));
+								data.append('token', token);
+								result.textContent = 'Weryfikacja tokenu przez serwer…';
+								fetch(button.getAttribute('data-ajax-url'), { method: 'POST', credentials: 'same-origin', body: data })
+									.then(function (response) { return response.json(); })
+									.then(function (payload) {
+										if (payload && payload.success && payload.data && payload.data.message) {
+											showMessage(payload.data.message, true);
+										} else {
+											var message = payload && payload.data && payload.data.message ? payload.data.message : 'Test nie powiódł się. Sprawdź konfigurację i spróbuj ponownie.';
+											showMessage(message, false);
+										}
+									})
+									.catch(function () { showMessage('Nie udało się otrzymać odpowiedzi z serwera WordPress.', false); })
+									.finally(function () { button.disabled = false; });
+								},
+								'error-callback': function () {
+									showMessage('Widget Turnstile zgłosił błąd. Sprawdź Site key, domenę i połączenie z Cloudflare.', false);
+									button.disabled = false;
+								},
+								'expired-callback': function () {
+									showMessage('Token testowy wygasł. Uruchom test ponownie.', false);
+									button.disabled = false;
+								}
+							});
+						}).catch(function (error) {
+							showMessage(error.message || 'Nie udało się uruchomić testu.', false);
+							button.disabled = false;
+						});
+					});
+				})();
+				</script>
 				</div>
 
 				<div id="wp-security-panel-info" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-info" hidden>
