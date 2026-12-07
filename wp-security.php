@@ -39,7 +39,7 @@ final class WP_Security {
 		'turnstile_enabled'     => 0,
 		'turnstile_site_key'    => '',
 		'turnstile_secret_key'  => '',
-		'brute_force_enabled'  => 1,
+		'brute_force_enabled'  => 0,
 		'brute_force_max_attempts' => 10,
 		'brute_force_window'    => 15,
 		'brute_force_lockout'   => 15,
@@ -564,7 +564,7 @@ final class WP_Security {
 									<label><?php esc_html_e( 'Okno zliczania (min)', 'wp-security' ); ?> <input type="number" min="1" max="1440" name="settings[brute_force_window]" value="<?php echo esc_attr( $settings['brute_force_window'] ); ?>" class="small-text"></label>
 									<label><?php esc_html_e( 'Czas blokady (min)', 'wp-security' ); ?> <input type="number" min="1" max="10080" name="settings[brute_force_lockout]" value="<?php echo esc_attr( $settings['brute_force_lockout'] ); ?>" class="small-text"></label>
 								</p>
-								<p class="description"><?php esc_html_e( 'Domyślnie: 10 prób w ciągu 15 minut, następnie blokada na 15 minut. Awaryjnie można wyłączyć limit, definiując WP_SECURITY_DISABLE_BRUTE_FORCE jako true w wp-config.php.', 'wp-security' ); ?></p>
+								<p class="description"><?php esc_html_e( 'Domyślnie ochrona jest wyłączona, aby nie zablokować wszystkich użytkowników za wspólnym adresem reverse proxy. Po potwierdzeniu, że REMOTE_ADDR zawiera rzeczywisty adres klienta, możesz ją włączyć. Ustawienia początkowe: 10 prób w ciągu 15 minut, następnie blokada na 15 minut. Awaryjnie można wyłączyć limit, definiując WP_SECURITY_DISABLE_BRUTE_FORCE jako true w wp-config.php.', 'wp-security' ); ?></p>
 							</td>
 						</tr>
 					</table>
