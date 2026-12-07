@@ -690,12 +690,15 @@ final class WP_Security {
 
 		$setting = isset( $_POST['config_setting'] ) ? sanitize_key( wp_unslash( $_POST['config_setting'] ) ) : '';
 		$repairs = array(
-			'wp_debug_display' => array( 'constant' => 'WP_DEBUG_DISPLAY', 'value' => 'false' ),
-			'disallow_file_edit' => array( 'constant' => 'DISALLOW_FILE_EDIT', 'value' => 'true' ),
+			'wp_debug_display'   => 'WP_DEBUG_DISPLAY',
+			'disallow_file_edit' => 'DISALLOW_FILE_EDIT',
 		);
 		if ( ! isset( $repairs[ $setting ] ) ) {
-			$this->redirect_config_repair( 'error', 'Nieobsługiwana naprawa.' );
+			$this->redirect_config_repair( 'error', 'Nieobsługiwana zmiana konfiguracji.' );
 		}
+		$enabled  = isset( $_POST['config_enabled'] ) && '1' === (string) wp_unslash( $_POST['config_enabled'] );
+		$constant = $repairs[ $setting ];
+		$value    = $enabled ? 'true' : 'false';
 
 		$config = ABSPATH . 'wp-config.php';
 		if ( ! file_exists( $config ) ) {
@@ -713,30 +716,26 @@ final class WP_Security {
 			$this->redirect_config_repair( 'error', 'Nie udało się bezpiecznie odczytać pliku wp-config.php.' );
 		}
 
-		$constant = $repairs[ $setting ]['constant'];
-		$value    = $repairs[ $setting ]['value'];
-		$pattern  = '/define\s*\(\s*([\'"])' . preg_quote( $constant, '/' ) . '\1\s*,\s*(true|false)\s*\)\s*;/i';
-		$count    = preg_match_all( $pattern, $contents, $matches );
-		if ( false === $count ) {
-			$this->redirect_config_repair( 'error', 'Nie udało się przeanalizować wpisu konfiguracji.' );
+		$pattern = '/define\s*\(\s*([\'"])' . preg_quote( $constant, '/' ) . '\1\s*,\s*(true|false)\s*\)\s*;/i';
+		$count   = preg_match_all( $pattern, $contents );
+		if ( false === $count || $count > 1 ) {
+			$this->redirect_config_repair( 'error', 'Nie udało się jednoznacznie ustalić definicji tej stałej. Sprawdź wp-config.php ręcznie.' );
 		}
-		if ( $count > 1 ) {
-			$this->redirect_config_repair( 'error', 'W pliku znaleziono kilka definicji tej stałej. Usuń duplikaty ręcznie, aby uniknąć niejednoznacznej konfiguracji.' );
-		}
-		$custom_pattern = "/define\\s*\\(\\s*['\"]" . preg_quote( $constant, '/' ) . "['\"]\\s*,/i";
+		$custom_pattern = "/define\s*\(\s*['\"]" . preg_quote( $constant, '/' ) . "['\"]\s*,/i";
 		if ( 0 === $count && preg_match( $custom_pattern, $contents ) ) {
-			$this->redirect_config_repair( 'error', 'Stała jest już definiowana w niestandardowej postaci. Wtyczka nie zmieni jej automatycznie, aby nie nadpisać Twojej konfiguracji.' );
+			$this->redirect_config_repair( 'error', 'Stała jest zdefiniowana w niestandardowej postaci. Wtyczka nie zmieni jej automatycznie.' );
 		}
 
 		$definition = "define( '" . $constant . "', " . $value . ' );';
 		if ( 1 === $count ) {
-			$contents = preg_replace( $pattern, $definition, $contents, 1, $replaced );
+			$updated = preg_replace( $pattern, $definition, $contents, 1, $replaced );
 			if ( 1 !== $replaced ) {
 				$this->redirect_config_repair( 'error', 'Nie udało się zmienić istniejącej definicji.' );
 			}
-		} else {
+			$contents = $updated;
+		} elseif ( $enabled ) {
 			$inserted = false;
-			$markers = array(
+			$markers  = array(
 				"/^\s*require_once\s+ABSPATH\s*\.\s*['\"]wp-settings\.php['\"]\s*;/m",
 				"/^\s*require_once\s+.*wp-settings\.php.*;/m",
 			);
@@ -749,16 +748,17 @@ final class WP_Security {
 				}
 			}
 			if ( ! $inserted ) {
-				$this->redirect_config_repair( 'error', 'Nie znaleziono bezpiecznego miejsca na dodanie stałej przed załadowaniem WordPressa. Dodaj ją ręcznie w wp-config.php.' );
+				$this->redirect_config_repair( 'error', 'Nie znaleziono bezpiecznego miejsca na dodanie stałej. Zmodyfikuj wp-config.php ręcznie.' );
 			}
+		} else {
+			$this->redirect_config_repair( 'success', 'Ustawienie jest już wyłączone. Plik wp-config.php nie wymagał zmian.' );
 		}
 
 		$backup = get_temp_dir() . 'wp-security-wp-config-' . hash( 'sha256', $config ) . '-' . gmdate( 'Ymd-His' ) . '.bak';
 		if ( ! @copy( $config, $backup ) ) {
 			$this->redirect_config_repair( 'error', 'Nie udało się utworzyć kopii zapasowej. Oryginalny plik nie został zmieniony.' );
 		}
-
-		$temp = dirname( $config ) . '/.wp-security-config-' . wp_generate_password( 12, false, false ) . '.tmp';
+		$temp        = dirname( $config ) . '/.wp-security-config-' . wp_generate_password( 12, false, false ) . '.tmp';
 		$permissions = @fileperms( $config );
 		if ( false === @file_put_contents( $temp, $contents, LOCK_EX ) ) {
 			@unlink( $backup );
@@ -773,8 +773,8 @@ final class WP_Security {
 			$this->redirect_config_repair( 'error', 'Nie udało się podmienić wp-config.php. Oryginalny plik pozostał bez zmian.' );
 		}
 
-		$this->log_event( 'config_security_repaired', 'info', 'Naprawiono ustawienie ' . $constant . ' z panelu WP Security.', get_current_user_id() );
-		$this->redirect_config_repair( 'success', 'Zmieniono ' . $constant . '. Zmiana będzie aktywna po przeładowaniu WordPressa.' );
+		$this->log_event( 'config_security_toggled', 'info', 'Zmieniono ' . $constant . ' na ' . $value . '.', get_current_user_id() );
+		$this->redirect_config_repair( 'success', 'Zmieniono ' . $constant . '. Zmiana będzie aktywna po kolejnym żądaniu WordPressa.' );
 	}
 
 	private function redirect_config_repair( $status, $message ) {
@@ -1221,37 +1221,46 @@ final class WP_Security {
 
 			<div id="wp-security-panel-config" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-config" hidden>
 				<h2><?php esc_html_e( 'Ustawienia konfiguracji WordPress', 'wp-security' ); ?></h2>
-				<p><?php esc_html_e( 'Tutaj znajdziesz zabezpieczenia zapisywane bezpośrednio w pliku wp-config.php. Nie są to przełączniki zapisane w bazie danych wtyczki.', 'wp-security' ); ?></p>
-				<table class="form-table" role="presentation">
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Wyświetlanie błędów PHP (WP_DEBUG_DISPLAY)', 'wp-security' ); ?></th>
-						<td>
-							<p><?php esc_html_e( 'Wyłącza wyświetlanie komunikatów PHP na stronie widocznej dla odwiedzających. Zalecane na stronie produkcyjnej.', 'wp-security' ); ?></p>
-							<p><strong><?php echo ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ) ? esc_html__( 'Aktualny status: włączone', 'wp-security' ) : esc_html__( 'Aktualny status: wyłączone lub nieustawione', 'wp-security' ); ?></strong></p>
-							<?php if ( defined( 'WP_DEBUG_DISPLAY' ) && ! WP_DEBUG_DISPLAY ) : ?>
-								<span class="description"><?php esc_html_e( 'To ustawienie jest już bezpieczne.', 'wp-security' ); ?></span>
-							<?php else : ?>
-								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="wp_debug_display"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Wyłącz wyświetlanie błędów', 'wp-security' ); ?></button></form>
-							<?php endif; ?>
-						</td>
-					</tr>
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Edytor plików w panelu (DISALLOW_FILE_EDIT)', 'wp-security' ); ?></th>
-						<td>
-							<p><?php esc_html_e( 'Blokuje wbudowany edytor plików motywów i wtyczek w panelu WordPress. Nie blokuje aktualizacji ani instalowania wtyczek.', 'wp-security' ); ?></p>
-							<p><strong><?php echo ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? esc_html__( 'Aktualny status: zablokowany', 'wp-security' ) : esc_html__( 'Aktualny status: dostępny', 'wp-security' ); ?></strong></p>
-							<?php if ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) : ?>
-								<span class="description"><?php esc_html_e( 'To ustawienie jest już aktywne.', 'wp-security' ); ?></span>
-							<?php else : ?>
-								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="disallow_file_edit"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Zablokuj edytor plików', 'wp-security' ); ?></button></form>
-							<?php endif; ?>
-						</td>
-					</tr>
-				</table>
-				<p class="description"><?php esc_html_e( 'Przed zmianą wtyczka tworzy kopię zapasową wp-config.php. Jeśli plik jest niezapisywalny lub zawiera niestandardową definicję, operacja zostanie przerwana i otrzymasz instrukcję ręcznej zmiany.', 'wp-security' ); ?></p>
-			</div>
-
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<p><?php esc_html_e( 'Przełączniki zmieniają odpowiednie stałe bezpośrednio w pliku wp-config.php. Każda zmiana tworzy kopię zapasową pliku.', 'wp-security' ); ?></p>
+				<style>
+					.wp-security-config-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:20px 0;border-bottom:1px solid #dcdcde}
+					.wp-security-config-row:last-child{border-bottom:0}
+					.wp-security-config-copy{max-width:680px}
+					.wp-security-config-copy strong{display:block;margin-bottom:5px}
+					.wp-security-config-copy p{margin:4px 0;color:#646970}
+					.wp-security-switch{position:relative;display:inline-flex;align-items:center;flex-shrink:0}
+					.wp-security-switch input{position:absolute;opacity:0;width:1px;height:1px}
+					.wp-security-switch-ui{display:block;width:46px;height:25px;border-radius:20px;background:#8c8f94;position:relative;cursor:pointer;transition:background .15s}
+					.wp-security-switch-ui:after{content:"";position:absolute;width:19px;height:19px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .15s}
+					.wp-security-switch input:checked + .wp-security-switch-ui{background:#2271b1}
+					.wp-security-switch input:checked + .wp-security-switch-ui:after{transform:translateX(21px)}
+					.wp-security-switch input:focus-visible + .wp-security-switch-ui{outline:2px solid #2271b1;outline-offset:3px}
+					@media(max-width:600px){.wp-security-config-row{align-items:flex-start}.wp-security-config-copy{font-size:13px}}
+				</style>
+				<div class="wp-security-config-row">
+					<div class="wp-security-config-copy">
+						<strong><?php esc_html_e( 'Wyświetlanie błędów PHP (WP_DEBUG_DISPLAY)', 'wp-security' ); ?></strong>
+						<p><?php esc_html_e( 'Włącz tylko podczas diagnostyki. Na stronie produkcyjnej pozostaw wyłączone, aby nie ujawniać odwiedzającym szczegółów błędów.', 'wp-security' ); ?></p>
+						<span class="description"><?php echo ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ) ? esc_html__( 'Aktualnie: włączone', 'wp-security' ) : esc_html__( 'Aktualnie: wyłączone', 'wp-security' ); ?></span>
+					</div>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="wp-security-config-toggle">
+						<input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="wp_debug_display"><input type="hidden" name="config_enabled" value="0"><?php wp_nonce_field( 'wp_security_repair_config' ); ?>
+						<label class="wp-security-switch"><span class="screen-reader-text"><?php esc_html_e( 'Włącz lub wyłącz wyświetlanie błędów PHP', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ); ?> onchange="this.form.submit()"><span class="wp-security-switch-ui" aria-hidden="true"></span></label>
+					</form>
+				</div>
+				<div class="wp-security-config-row">
+					<div class="wp-security-config-copy">
+						<strong><?php esc_html_e( 'Edytor plików w panelu (DISALLOW_FILE_EDIT)', 'wp-security' ); ?></strong>
+						<p><?php esc_html_e( 'Włącz, aby zablokować wbudowany edytor plików motywów i wtyczek. Wyłącz, aby ponownie umożliwić edycję z panelu. Nie blokuje aktualizacji ani instalowania wtyczek.', 'wp-security' ); ?></p>
+						<span class="description"><?php echo ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? esc_html__( 'Aktualnie: edytor zablokowany', 'wp-security' ) : esc_html__( 'Aktualnie: edytor dostępny', 'wp-security' ); ?></span>
+					</div>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="wp-security-config-toggle">
+						<input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="disallow_file_edit"><input type="hidden" name="config_enabled" value="0"><?php wp_nonce_field( 'wp_security_repair_config' ); ?>
+						<label class="wp-security-switch"><span class="screen-reader-text"><?php esc_html_e( 'Zablokuj lub udostępnij edytor plików', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ); ?> onchange="this.form.submit()"><span class="wp-security-switch-ui" aria-hidden="true"></span></label>
+					</form>
+				</div>
+				<p class="description" style="margin-top:16px"><?php esc_html_e( 'Jeśli wp-config.php jest niezapisywalny, zawiera kilka definicji lub niestandardową wartość, zmiana zostanie przerwana. Kopie zapasowe są zapisywane w katalogu tymczasowym serwera.', 'wp-security' ); ?></p>
+			</div><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="wp_security_save">
 				<?php wp_nonce_field( 'wp_security_save' ); ?>
 
