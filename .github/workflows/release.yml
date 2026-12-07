@@ -86,7 +86,22 @@ jobs:
             global $wpdb;
             $table = $wpdb->prefix . "wp_security_events";
             if ( $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $table ) ) !== $table ) { fwrite( STDERR, "Security event table was not installed.\n" ); exit( 1 ); }
-            echo "WP Security loaded; security hooks, 2FA and event storage are available.\n";
+            $encode = new ReflectionMethod( $plugin, "base32_encode_secret" ); $encode->setAccessible( true );
+            $decode = new ReflectionMethod( $plugin, "base32_decode_secret" ); $decode->setAccessible( true );
+            $verify = new ReflectionMethod( $plugin, "verify_totp_code" ); $verify->setAccessible( true );
+            $raw = random_bytes( 20 ); $secret = $encode->invoke( $plugin, $raw );
+            if ( $decode->invoke( $plugin, $secret ) !== $raw ) { fwrite( STDERR, "TOTP Base32 round-trip failed.\n" ); exit( 1 ); }
+            $counter = (int) floor( time() / 30 ); $digest = hash_hmac( "sha1", pack( "N*", 0 ) . pack( "N*", $counter ), $raw, true );
+            $offset = ord( $digest[19] ) & 15;
+            $value = ( ( ord( $digest[$offset] ) & 127 ) << 24 ) | ( ( ord( $digest[$offset + 1] ) & 255 ) << 16 ) | ( ( ord( $digest[$offset + 2] ) & 255 ) << 8 ) | ( ord( $digest[$offset + 3] ) & 255 );
+            $code = str_pad( (string) ( $value % 1000000 ), 6, "0", STR_PAD_LEFT );
+            if ( ! $verify->invoke( $plugin, $secret, $code ) || $verify->invoke( $plugin, $secret, "000000" ) ) { fwrite( STDERR, "TOTP positive/negative verification failed.\n" ); exit( 1 ); }
+            $store = new ReflectionMethod( $plugin, "store_totp_secret" ); $store->setAccessible( true );
+            $read = new ReflectionMethod( $plugin, "totp_secret" ); $read->setAccessible( true );
+            $test_user = wp_insert_user( array( "user_login" => "wpsec-test-" . wp_generate_password( 8, false, false ), "user_pass" => wp_generate_password( 24 ), "user_email" => "wpsec-test@example.invalid", "role" => "subscriber" ) );
+            if ( is_wp_error( $test_user ) || ! $store->invoke( $plugin, $test_user, $secret ) || $read->invoke( $plugin, $test_user ) !== $secret ) { fwrite( STDERR, "TOTP secret authenticated encryption round-trip failed.\n" ); exit( 1 ); }
+            delete_user_meta( $test_user, "_wp_security_totp_secret" ); require_once ABSPATH . "wp-admin/includes/user.php"; wp_delete_user( $test_user );
+            echo "WP Security loaded; event storage, TOTP verification and encrypted secret storage tests passed.\n";
           '
       - name: Stop WordPress
         if: always()
