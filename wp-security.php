@@ -676,6 +676,53 @@ final class WP_Security {
 		return $results;
 	}
 
+
+	private function audit_status_meta( $label, $status ) {
+		if ( 'Awaryjne wyłączenie 2FA' === $label && 'Aktywne' === $status ) {
+			return array( 'level' => 'warning', 'symbol' => '!' );
+		}
+		if ( false !== strpos( $status, 'niekompletna' ) || false !== strpos( $status, 'Ostrzeżenie' ) || false !== strpos( $status, 'Zalecenie' ) || false !== strpos( $status, 'Dostępna aktualizacja' ) || false !== strpos( $status, 'Do aktualizacji' ) ) {
+			return array( 'level' => 'warning', 'symbol' => '!' );
+		}
+		if ( false !== strpos( $status, 'Nieznane' ) || false !== strpos( $status, 'brak zapisu' ) ) {
+			return array( 'level' => 'critical', 'symbol' => '×' );
+		}
+		if ( in_array( $status, array( 'OK', 'Aktywna', 'Aktywne', 'Aktywna i skonfigurowana', 'Nieaktywne', 'Brak wykrytych' ), true ) ) {
+			return array( 'level' => 'good', 'symbol' => '✓' );
+		}
+		if ( in_array( $status, array( 'Wyłączona', 'Wyłączone', 'Zapisywalny' ), true ) ) {
+			return array( 'level' => 'info', 'symbol' => 'i' );
+		}
+		return array( 'level' => 'info', 'symbol' => 'i' );
+	}
+
+	private function audit_recommendation( $label, $status ) {
+		$recommendations = array(
+			'Blokada XML-RPC' => 'Zalecane: pozostaw włączone, chyba że konkretna integracja wymaga XML-RPC.',
+			'Ograniczenie REST API użytkowników' => 'Zalecane: pozostaw włączone, jeśli publiczna lista autorów nie jest potrzebna.',
+			'CAPTCHA Turnstile' => 'Dodaj Site key i Secret key w zakładce CAPTCHA logowania. Jeśli nie używasz Turnstile, możesz pozostawić tę funkcję wyłączoną.',
+			'Ochrona brute force' => 'Włącz po sprawdzeniu REMOTE_ADDR. Za reverse proxy najpierw skonfiguruj prawidłowe IP klienta, aby nie blokować wszystkich odwiedzających.',
+			'Awaryjne wyłączenie 2FA' => 'Usuń WP_SECURITY_DISABLE_2FA lub ustaw false w wp-config.php po zakończeniu awaryjnego dostępu.',
+			'HTTPS' => 'Skonfiguruj certyfikat SSL i wymuś HTTPS w całej witrynie. Jeśli używasz proxy, sprawdź jego przekazywanie HTTPS do WordPressa.',
+			'WP_DEBUG' => 'Na produkcji ustaw WP_DEBUG na false. Do diagnostyki używaj logowania do pliku, nie wyświetlania błędów odwiedzającym.',
+			'WP_DEBUG_DISPLAY' => 'Ustaw WP_DEBUG_DISPLAY na false, aby komunikaty PHP nie trafiały do kodu strony.',
+			'DISALLOW_FILE_EDIT' => 'Dodaj define( \'DISALLOW_FILE_EDIT\', true ); do wp-config.php. To wyłącza edytor plików w panelu.',
+			'Automatyczne aktualizacje' => 'Nie wyłączaj aktualizacji bez alternatywnego, regularnego procesu aktualizowania WordPressa.',
+			'Wersja WordPress' => 'Utrzymuj WordPress na aktualnej, wspieranej wersji.',
+			'Aktualizacje rdzenia' => 'Sprawdź dostępne aktualizacje w Kokpit → Aktualizacje i wykonaj kopię zapasową przed aktualizacją.',
+			'Aktualizacje wtyczek' => 'Zaktualizuj wtyczki po sprawdzeniu zgodności i wykonaniu kopii zapasowej.',
+			'Aktualizacje motywów' => 'Zaktualizuj motywy po sprawdzeniu zmian i wykonaniu kopii zapasowej.',
+			'DISALLOW_FILE_MODS' => 'Jeśli aktualizujesz ręcznie lub przez własny updater, upewnij się, że ten proces działa i jest regularny.',
+			'Wersja PHP' => 'Korzystaj z aktualnej, wspieranej wersji PHP dostępnej u dostawcy hostingu.',
+			'Uprawnienia katalogu uploads' => 'Zapis jest potrzebny WordPressowi. Dodatkowo zablokuj wykonywanie PHP w uploads po stronie serwera WWW.',
+			'2FA administratorów' => 'Włącz 2FA na każdym koncie administratora. Konfigurację znajdziesz na stronie Profil użytkownika.',
+		);
+		if ( isset( $recommendations[ $label ] ) ) {
+			return $recommendations[ $label ];
+		}
+		return 'Sprawdź tę pozycję i dostosuj ustawienie do sposobu działania witryny.';
+	}
+
 	public function run_integrity_scan() {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'Brak uprawnień.', 'wp-security' ) );
@@ -989,10 +1036,60 @@ final class WP_Security {
 				})();
 				</script>
 			<div id="wp-security-panel-overview" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-overview">
-			<h2><?php esc_html_e( 'Przegląd bezpieczeństwa', 'wp-security' ); ?></h2>
-			<table class="widefat striped" style="max-width:980px"><tbody>
-			<?php foreach ( $this->audit_results() as $audit ) : ?><tr><th><?php echo esc_html( $audit[0] ); ?></th><td><?php echo esc_html( $audit[1] ); ?></td><td><?php echo esc_html( $audit[2] ); ?></td></tr><?php endforeach; ?>
-			</tbody></table>
+			<?php
+			$audit_results = $this->audit_results();
+			$audit_counts  = array( 'good' => 0, 'warning' => 0, 'critical' => 0, 'info' => 0 );
+			foreach ( $audit_results as $audit_item ) {
+				$audit_meta = $this->audit_status_meta( $audit_item[0], $audit_item[1] );
+				$audit_counts[ $audit_meta['level'] ]++;
+			}
+			?>
+			<div class="wp-security-audit-intro">
+				<div><h2><?php esc_html_e( 'Przegląd bezpieczeństwa', 'wp-security' ); ?></h2><p><?php esc_html_e( 'Szybka kontrola konfiguracji. Każdy punkt ma status i podpowiedź, co warto zrobić.', 'wp-security' ); ?></p></div>
+				<div class="wp-security-audit-summary" aria-label="<?php esc_attr_e( 'Podsumowanie kontroli', 'wp-security' ); ?>">
+					<div class="wp-security-audit-count is-good"><strong><?php echo esc_html( $audit_counts['good'] ); ?></strong><span><?php esc_html_e( 'W porządku', 'wp-security' ); ?></span></div>
+					<div class="wp-security-audit-count is-warning"><strong><?php echo esc_html( $audit_counts['warning'] ); ?></strong><span><?php esc_html_e( 'Do uwagi', 'wp-security' ); ?></span></div>
+					<div class="wp-security-audit-count is-critical"><strong><?php echo esc_html( $audit_counts['critical'] ); ?></strong><span><?php esc_html_e( 'Problemy', 'wp-security' ); ?></span></div>
+				</div>
+			</div>
+			<style>
+				.wp-security-audit-intro{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;margin:8px 0 20px}
+				.wp-security-audit-intro h2{margin:0 0 5px}
+				.wp-security-audit-intro p{margin:0;color:#646970}
+				.wp-security-audit-summary{display:flex;gap:8px;flex-wrap:wrap}
+				.wp-security-audit-count{display:flex;align-items:center;gap:9px;padding:9px 13px;background:#fff;border:1px solid #dcdcde;border-radius:7px;min-width:94px}
+				.wp-security-audit-count strong{font-size:21px;line-height:1}
+				.wp-security-audit-count span{font-size:12px;color:#50575e}
+				.wp-security-audit-count.is-good strong{color:#16803c}
+				.wp-security-audit-count.is-warning strong{color:#996800}
+				.wp-security-audit-count.is-critical strong{color:#b32d2e}
+				.wp-security-audit-list{width:100%;max-width:1100px;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid #dcdcde;border-radius:8px;overflow:hidden}
+				.wp-security-audit-list th,.wp-security-audit-list td{padding:13px 15px;border-bottom:1px solid #f0f0f1;text-align:left;vertical-align:top}
+				.wp-security-audit-list tr:last-child th,.wp-security-audit-list tr:last-child td{border-bottom:0}
+				.wp-security-audit-list th{width:22%;font-weight:600}
+				.wp-security-audit-status{display:inline-flex;align-items:center;gap:7px;font-weight:600;white-space:nowrap}
+				.wp-security-audit-status .symbol{display:inline-flex;align-items:center;justify-content:center;width:21px;height:21px;border-radius:50%;font-size:13px;font-weight:700}
+				.wp-security-audit-status.is-good{color:#16753a}.wp-security-audit-status.is-good .symbol{background:#e7f5eb}
+				.wp-security-audit-status.is-warning{color:#8a5b00}.wp-security-audit-status.is-warning .symbol{background:#fff4d6}
+				.wp-security-audit-status.is-critical{color:#b32d2e}.wp-security-audit-status.is-critical .symbol{background:#fce8e8}
+				.wp-security-audit-status.is-info{color:#50575e}.wp-security-audit-status.is-info .symbol{background:#f0f0f1}
+				.wp-security-audit-description{display:block;color:#646970;margin-top:4px;font-weight:400}
+				.wp-security-audit-action{color:#1d2327}
+				.wp-security-audit-action strong{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.03em;color:#646970;margin-bottom:3px}
+				@media(max-width:782px){.wp-security-audit-list,.wp-security-audit-list tbody,.wp-security-audit-list tr,.wp-security-audit-list th,.wp-security-audit-list td{display:block;width:auto}.wp-security-audit-list tr{padding:12px 14px;border-bottom:1px solid #dcdcde}.wp-security-audit-list th,.wp-security-audit-list td{padding:4px 0;border:0}.wp-security-audit-list th{font-size:14px}.wp-security-audit-list td:last-child{padding-top:8px}}
+			</style>
+			<table class="wp-security-audit-list">
+				<thead><tr><th><?php esc_html_e( 'Obszar', 'wp-security' ); ?></th><th><?php esc_html_e( 'Status', 'wp-security' ); ?></th><th><?php esc_html_e( 'Co oznacza i co zrobić', 'wp-security' ); ?></th></tr></thead>
+				<tbody>
+				<?php foreach ( $audit_results as $audit ) : $meta = $this->audit_status_meta( $audit[0], $audit[1] ); ?>
+					<tr>
+						<th scope="row"><?php echo esc_html( $audit[0] ); ?></th>
+						<td><span class="wp-security-audit-status is-<?php echo esc_attr( $meta['level'] ); ?>"><span class="symbol" aria-hidden="true"><?php echo esc_html( $meta['symbol'] ); ?></span><?php echo esc_html( $audit[1] ); ?></span></td>
+						<td><span><?php echo esc_html( $audit[2] ); ?></span><span class="wp-security-audit-description"><?php echo esc_html( $this->audit_recommendation( $audit[0], $audit[1] ) ); ?></span></td>
+					</tr>
+				<?php endforeach; ?>
+				</tbody>
+			</table>
 			<p><a class="button" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security-events' ) ); ?>"><?php esc_html_e( 'Otwórz dziennik zdarzeń', 'wp-security' ); ?></a></p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:12px 0">
 				<input type="hidden" name="action" value="wp_security_integrity_scan"><?php wp_nonce_field( 'wp_security_integrity_scan' ); ?>
