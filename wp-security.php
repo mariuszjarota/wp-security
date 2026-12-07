@@ -347,10 +347,6 @@ final class WP_Security {
 			'secret'   => $secret,
 			'response' => $token,
 		);
-		$ip = $this->client_ip();
-		if ( '' !== $ip ) {
-			$body['remoteip'] = $ip;
-		}
 
 		$response = wp_remote_post(
 			'https://challenges.cloudflare.com/turnstile/v0/siteverify',
@@ -1631,6 +1627,7 @@ final class WP_Security {
 						var widget = document.getElementById('wp-security-turnstile-test-widget');
 						var result = document.getElementById('wp-security-turnstile-test-result');
 						var scriptPromise = null;
+						var widgetId = null;
 						if (!button || !widget || !result) { return; }
 						function showMessage(message, success) {
 							result.textContent = message;
@@ -1660,10 +1657,14 @@ final class WP_Security {
 							return;
 						}
 						button.disabled = true;
+						if (null !== widgetId && window.turnstile) {
+							window.turnstile.remove(widgetId);
+							widgetId = null;
+						}
 						widget.innerHTML = '';
 						result.textContent = 'Ładowanie testu CAPTCHA…';
 						loadTurnstile().then(function () {
-							window.turnstile.render(widget, {
+							widgetId = window.turnstile.render(widget, {
 								sitekey: siteKey,
 								action: 'wp_security_test',
 								callback: function (token) {
@@ -1687,6 +1688,10 @@ final class WP_Security {
 								},
 								'error-callback': function () {
 									showMessage('Widget Turnstile zgłosił błąd. Sprawdź Site key, domenę i połączenie z Cloudflare.', false);
+									button.disabled = false;
+								},
+								'expired-callback': function () {
+									showMessage('Token testowy wygasł. Uruchom test ponownie.', false);
 									button.disabled = false;
 								}
 							});
