@@ -634,9 +634,17 @@ final class WP_Security {
 		$results = array();
 		$results[] = array( 'HTTPS', is_ssl() ? 'OK' : 'Ostrzeżenie', is_ssl() ? 'Strona jest obsługiwana przez HTTPS.' : 'WordPress nie wykrywa HTTPS; sprawdź certyfikat i konfigurację proxy.' );
 		$results[] = array( 'WP_DEBUG', ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ? 'Ostrzeżenie' : 'OK', ( defined( 'WP_DEBUG' ) && WP_DEBUG ) ? 'WP_DEBUG jest włączony.' : 'WP_DEBUG jest wyłączony lub nieustawiony.' );
+		$results[] = array( 'WP_DEBUG_DISPLAY', ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ) ? 'Ostrzeżenie' : 'OK', ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ) ? 'Błędy mogą być wyświetlane odwiedzającym.' : 'Wyświetlanie błędów jest wyłączone lub nieustawione.' );
 		$results[] = array( 'DISALLOW_FILE_EDIT', ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? 'OK' : 'Zalecenie', ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? 'Edytor plików w panelu jest zablokowany.' : 'Rozważ dodanie DISALLOW_FILE_EDIT=true do wp-config.php.' );
 		$results[] = array( 'Automatyczne aktualizacje', ( defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED ) ? 'Ostrzeżenie' : 'OK', ( defined( 'AUTOMATIC_UPDATER_DISABLED' ) && AUTOMATIC_UPDATER_DISABLED ) ? 'Automatyczne aktualizacje są wyłączone.' : 'Brak globalnej blokady automatycznych aktualizacji.' );
 		$results[] = array( 'Wersja WordPress', get_bloginfo( 'version' ), 'Aktualna wersja rdzenia WordPress.' );
+		$plugin_updates = get_site_transient( 'update_plugins' );
+		$plugin_count = ( $plugin_updates && ! empty( $plugin_updates->response ) && is_array( $plugin_updates->response ) ) ? count( $plugin_updates->response ) : 0;
+		$theme_updates = get_site_transient( 'update_themes' );
+		$theme_count = ( $theme_updates && ! empty( $theme_updates->response ) && is_array( $theme_updates->response ) ) ? count( $theme_updates->response ) : 0;
+		$results[] = array( 'Aktualizacje wtyczek', $plugin_count ? 'Do aktualizacji: ' . $plugin_count : 'Brak wykrytych', 'Liczba aktualizacji dostępnych w zapisanym raporcie WordPressa.' );
+		$results[] = array( 'Aktualizacje motywów', $theme_count ? 'Do aktualizacji: ' . $theme_count : 'Brak wykrytych', 'Liczba aktualizacji dostępnych w zapisanym raporcie WordPressa.' );
+		$results[] = array( 'DISALLOW_FILE_MODS', ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) ? 'Ostrzeżenie' : 'OK', ( defined( 'DISALLOW_FILE_MODS' ) && DISALLOW_FILE_MODS ) ? 'Instalacja i aktualizacje z panelu są zablokowane — upewnij się, że masz inny proces aktualizacji.' : 'Brak globalnej blokady instalacji i aktualizacji.' );
 		$results[] = array( 'Wersja PHP', PHP_VERSION, 'Wersja środowiska PHP.' );
 		$results[] = array( 'Uprawnienia katalogu uploads', wp_is_writable( WP_CONTENT_DIR . '/uploads' ) ? 'Zapisywalny' : 'Nieznane / brak zapisu', 'Katalog uploads powinien umożliwiać zapis WordPressowi, ale nie wykonywanie skryptów przez serwer WWW.' );
 		$admins = get_users( array( 'role' => 'administrator', 'fields' => 'ID' ) );
@@ -657,32 +665,46 @@ final class WP_Security {
 		check_admin_referer( 'wp_security_integrity_scan' );
 		$results = array();
 		require_once ABSPATH . 'wp-admin/includes/update.php';
-		if ( function_exists( 'get_core_checksums' ) ) {
-			$checksums = get_core_checksums( get_bloginfo( 'version' ), get_locale() );
-			if ( is_array( $checksums ) ) {
-				foreach ( $checksums as $file => $checksum ) {
-					$path = ABSPATH . $file;
-					if ( is_file( $path ) && is_readable( $path ) && md5_file( $path ) !== $checksum ) {
-						$results[] = $file;
-					} elseif ( ! file_exists( $path ) ) {
-						$results[] = $file . ' (brak pliku)';
+		$checksums = function_exists( 'get_core_checksums' ) ? get_core_checksums( get_bloginfo( 'version' ), get_locale() ) : false;
+		if ( ! is_array( $checksums ) || empty( $checksums ) ) {
+			$results[] = 'Nie udało się pobrać sum kontrolnych WordPressa — wynik kontroli rdzenia jest niepełny.';
+		} else {
+			foreach ( $checksums as $file => $checksum ) {
+				$path = ABSPATH . $file;
+				if ( ! is_file( $path ) || ! is_readable( $path ) ) {
+					$results[] = $file . ' (brak pliku lub brak odczytu)';
+				} else {
+					$actual = md5_file( $path );
+					if ( false === $actual || ! hash_equals( (string) $checksum, (string) $actual ) ) {
+						$results[] = $file . ' (niezgodna suma kontrolna)';
 					}
 				}
 			}
 		}
 		$uploads = wp_upload_dir();
-		$base = isset( $uploads['basedir'] ) ? $uploads['basedir'] : '';
-		$iterator = $base && is_dir( $base ) ? new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $base, FilesystemIterator::SKIP_DOTS ) ) : array();
+		$base = isset( $uploads['basedir'] ) && ! empty( $uploads['basedir'] ) ? $uploads['basedir'] : '';
 		$count = 0;
-		foreach ( $iterator as $file ) {
-			if ( $file->isFile() && preg_match( '/\.(php[0-9]?|phtml|phar|php\.|cgi|pl|py|sh)$/i', $file->getFilename() ) ) {
-				$results[] = 'uploads/' . ltrim( str_replace( $base, '', $file->getPathname() ), DIRECTORY_SEPARATOR );
-				$count++;
-				if ( $count >= 500 ) { break; }
+		if ( $base && is_dir( $base ) && is_readable( $base ) ) {
+			try {
+				$iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $base, FilesystemIterator::SKIP_DOTS ) );
+				foreach ( $iterator as $file ) {
+					if ( $file->isFile() && preg_match( '/\.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$/i', $file->getFilename() ) ) {
+						$results[] = 'uploads/' . ltrim( str_replace( $base, '', $file->getPathname() ), DIRECTORY_SEPARATOR ) . ' (plik wykonywalny — sprawdź ręcznie)';
+						$count++;
+						if ( $count >= 500 ) {
+							$results[] = 'Przerwano listę plików uploads po osiągnięciu limitu 500 pozycji.';
+							break;
+						}
+					}
+				}
+			} catch ( Exception $exception ) {
+				$results[] = 'Nie udało się odczytać całego katalogu uploads.';
 			}
+		} else {
+			$results[] = 'Katalog uploads nie istnieje lub nie jest czytelny — skan plików pominięto.';
 		}
 		set_transient( 'wp_security_integrity_results', array_slice( $results, 0, 500 ), 10 * MINUTE_IN_SECONDS );
-		$this->log_event( 'integrity_scan', empty( $results ) ? 'info' : 'warning', sprintf( 'Skan integralności zakończony. Wykryte pozycje: %d.', count( $results ) ) );
+		$this->log_event( 'integrity_scan', empty( $results ) ? 'info' : 'warning', sprintf( 'Skan integralności zakończony. Pozycje do sprawdzenia: %d.', count( $results ) ) );
 		wp_safe_redirect( admin_url( 'options-general.php?page=wp-security&integrity-scan=done' ) );
 		exit;
 	}
@@ -807,20 +829,39 @@ final class WP_Security {
 	}
 
 	public function verify_admin_totp( $user, $username, $password ) {
-		if ( ! ( $user instanceof WP_User ) || ! isset( $_POST['log'], $_POST['pwd'] ) || ! get_user_meta( $user->ID, '_wp_security_totp_enabled', true ) ) { return $user; }
+		if ( ! ( $user instanceof WP_User ) || ! isset( $_POST['log'], $_POST['pwd'] ) || ! get_user_meta( $user->ID, '_wp_security_totp_enabled', true ) ) {
+			return $user;
+		}
+		$ip = $this->client_ip();
+		$attempt_key = 'wpsec_2fa_' . hash_hmac( 'sha256', $user->ID . '|' . $ip, wp_salt( 'auth' ) );
+		if ( get_transient( $attempt_key . '_blocked' ) ) {
+			return new WP_Error( 'wp_security_2fa_rate_limited', __( 'Zbyt wiele nieudanych kodów 2FA. Spróbuj ponownie za 10 minut.', 'wp-security' ) );
+		}
 		$code = isset( $_POST['wp_security_totp'] ) ? sanitize_text_field( wp_unslash( $_POST['wp_security_totp'] ) ) : '';
 		$secret = $this->totp_secret( $user->ID );
-		if ( $secret && $this->verify_totp_code( $secret, $code ) ) { return $user; }
+		if ( $secret && $this->verify_totp_code( $secret, $code ) ) {
+			delete_transient( $attempt_key );
+			delete_transient( $attempt_key . '_blocked' );
+			return $user;
+		}
 		$hashes = get_user_meta( $user->ID, '_wp_security_totp_recovery', true );
 		if ( is_array( $hashes ) && '' !== $code ) {
 			foreach ( $hashes as $index => $hash ) {
 				if ( wp_check_password( strtoupper( $code ), $hash ) ) {
-					unset( $hashes[$index] );
+					unset( $hashes[ $index ] );
 					update_user_meta( $user->ID, '_wp_security_totp_recovery', array_values( $hashes ) );
+					delete_transient( $attempt_key );
+					delete_transient( $attempt_key . '_blocked' );
 					$this->log_event( 'admin_2fa_recovery_used', 'critical', 'Użyto jednorazowego kodu odzyskiwania.', $user->ID );
 					return $user;
 				}
 			}
+		}
+		$attempts = (int) get_transient( $attempt_key ) + 1;
+		set_transient( $attempt_key, $attempts, 10 * MINUTE_IN_SECONDS );
+		if ( $attempts >= 5 ) {
+			set_transient( $attempt_key . '_blocked', 1, 10 * MINUTE_IN_SECONDS );
+			$this->log_event( 'admin_2fa_rate_limited', 'critical', 'Ograniczono próby weryfikacji 2FA.', $user->ID );
 		}
 		return new WP_Error( 'wp_security_2fa_required', __( 'Wprowadź poprawny kod uwierzytelniania dwuskładnikowego.', 'wp-security' ) );
 	}
@@ -1058,6 +1099,7 @@ final class WP_Security {
 		}
 
 		update_option( self::OPTION, $settings, false );
+		$this->log_event( 'security_settings_updated', 'info', 'Administrator zaktualizował ustawienia WP Security.', get_current_user_id() );
 
 		wp_safe_redirect(
 			add_query_arg(
