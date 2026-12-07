@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Security
  * Description: Praktyczne zabezpieczenia WordPressa: blokowanie XML-RPC, pingbacków i publicznego wyliczania użytkowników.
- * Version: 1.5.7
+ * Version: 1.5.8
  * Requires at least: 6.2
  * Tested up to: 7.1.5
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class WP_Security {
-	const VERSION = '1.5.7';
+	const VERSION = '1.5.8';
 	const OPTION  = 'wp_security_settings';
 
 	/**
@@ -96,6 +96,7 @@ final class WP_Security {
 		add_action( 'admin_notices', array( $this, 'render_2fa_profile' ) );
 		add_action( 'admin_post_wp_security_2fa_setup', array( $this, 'handle_2fa_setup' ) );
 		add_filter( 'authenticate', array( $this, 'verify_admin_totp' ), 99, 3 );
+		add_filter( 'authenticate', array( $this, 'normalize_login_errors' ), 100, 3 );
 	}
 
 	/**
@@ -441,6 +442,44 @@ final class WP_Security {
 
 		if ( '' === $expected_host || ! hash_equals( $expected_host, $verified_host ) || 'login' !== $verified_action ) {
 			return new WP_Error( 'wp_security_turnstile_context_mismatch', __( 'Weryfikacja CAPTCHA nie pasuje do tej witryny lub formularza logowania.', 'wp-security' ) );
+		}
+
+		return $user;
+	}
+
+
+	/**
+	 * Hide whether a submitted username or email address belongs to an account.
+	 *
+	 * Core WordPress authentication errors include different messages for an
+	 * unknown account and an incorrect password. Replace only those core errors
+	 * with one neutral message; CAPTCHA, 2FA and rate-limit errors stay specific.
+	 *
+	 * @param WP_User|WP_Error|null $user Authentication result.
+	 * @param string                $username Submitted username.
+	 * @param string                $password Submitted password.
+	 * @return WP_User|WP_Error|null
+	 */
+	public function normalize_login_errors( $user, $username, $password ) {
+		if ( ! is_wp_error( $user ) ) {
+			return $user;
+		}
+
+		$core_error_codes = array(
+			'invalid_username',
+			'incorrect_password',
+			'invalid_email',
+			'empty_username',
+			'empty_password',
+		);
+
+		foreach ( $core_error_codes as $error_code ) {
+			if ( $user->get_error_code() === $error_code ) {
+				return new WP_Error(
+					'wp_security_invalid_credentials',
+					__( 'Nieprawidłowy login lub hasło.', 'wp-security' )
+				);
+			}
 		}
 
 		return $user;
