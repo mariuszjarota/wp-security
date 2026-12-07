@@ -79,7 +79,14 @@ jobs:
             foreach ( array( "xmlrpc_enabled", "xmlrpc_methods", "rest_endpoints", "the_generator" ) as $hook ) {
               if ( false === has_filter( $hook ) ) { fwrite( STDERR, "Missing hook: " . $hook . "\n" ); exit( 1 ); }
             }
-            echo "WP Security loaded and registered expected hooks.\n";
+            foreach ( array( "verify_login_turnstile", "check_login_rate_limit", "verify_admin_totp" ) as $method ) {
+              if ( ! method_exists( $plugin, $method ) ) { fwrite( STDERR, "Missing security method: " . $method . "\n" ); exit( 1 ); }
+            }
+            if ( false === has_filter( "authenticate", array( $plugin, "verify_admin_totp" ) ) ) { fwrite( STDERR, "Missing 2FA authentication filter.\n" ); exit( 1 ); }
+            global $wpdb;
+            $table = $wpdb->prefix . "wp_security_events";
+            if ( $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $table ) ) !== $table ) { fwrite( STDERR, "Security event table was not installed.\n" ); exit( 1 ); }
+            echo "WP Security loaded; security hooks, 2FA and event storage are available.\n";
           '
       - name: Stop WordPress
         if: always()
