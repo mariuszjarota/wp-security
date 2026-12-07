@@ -73,6 +73,7 @@ final class WP_Security {
 		add_action( 'send_headers', array( $this, 'send_security_headers' ) );
 		add_action( 'admin_menu', array( $this, 'admin_menu' ) );
 		add_action( 'admin_post_wp_security_save', array( $this, 'save_settings' ) );
+		add_action( 'admin_post_wp_security_repair_config', array( $this, 'repair_config_setting' ) );
 		add_action( 'login_enqueue_scripts', array( $this, 'enqueue_turnstile_script' ) );
 		add_action( 'login_form', array( $this, 'render_turnstile_widget' ) );
 		add_action( 'login_form', array( $this, 'render_totp_login_field' ) );
@@ -677,6 +678,107 @@ final class WP_Security {
 	}
 
 
+
+	/**
+	 * Safely repair supported wp-config.php constants from the administration panel.
+	 */
+	public function repair_config_setting() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'Nie masz uprawnień do wykonania tej czynności.', 'wp-security' ) );
+		}
+		check_admin_referer( 'wp_security_repair_config' );
+
+		$setting = isset( $_POST['config_setting'] ) ? sanitize_key( wp_unslash( $_POST['config_setting'] ) ) : '';
+		$repairs = array(
+			'wp_debug_display' => array( 'constant' => 'WP_DEBUG_DISPLAY', 'value' => 'false' ),
+			'disallow_file_edit' => array( 'constant' => 'DISALLOW_FILE_EDIT', 'value' => 'true' ),
+		);
+		if ( ! isset( $repairs[ $setting ] ) ) {
+			$this->redirect_config_repair( 'error', 'Nieobsługiwana naprawa.' );
+		}
+
+		$config = ABSPATH . 'wp-config.php';
+		if ( ! file_exists( $config ) ) {
+			$parent_config = dirname( untrailingslashit( ABSPATH ) ) . '/wp-config.php';
+			if ( file_exists( $parent_config ) ) {
+				$config = $parent_config;
+			}
+		}
+		if ( ! is_file( $config ) || is_link( $config ) || ! is_readable( $config ) || ! is_writable( $config ) ) {
+			$this->redirect_config_repair( 'error', 'Plik wp-config.php nie istnieje, jest niedostępny lub nie ma uprawnień do zapisu.' );
+		}
+
+		$contents = file_get_contents( $config );
+		if ( false === $contents || false === strpos( $contents, '<?php' ) ) {
+			$this->redirect_config_repair( 'error', 'Nie udało się bezpiecznie odczytać pliku wp-config.php.' );
+		}
+
+		$constant = $repairs[ $setting ]['constant'];
+		$value    = $repairs[ $setting ]['value'];
+		$pattern  = '/define\s*\(\s*([\'"])' . preg_quote( $constant, '/' ) . '\1\s*,\s*(true|false)\s*\)\s*;/i';
+		$count    = preg_match_all( $pattern, $contents, $matches );
+		if ( false === $count ) {
+			$this->redirect_config_repair( 'error', 'Nie udało się przeanalizować wpisu konfiguracji.' );
+		}
+		if ( $count > 1 ) {
+			$this->redirect_config_repair( 'error', 'W pliku znaleziono kilka definicji tej stałej. Usuń duplikaty ręcznie, aby uniknąć niejednoznacznej konfiguracji.' );
+		}
+
+		$definition = "define( '" . $constant . "', " . $value . ' );';
+		if ( 1 === $count ) {
+			$contents = preg_replace( $pattern, $definition, $contents, 1, $replaced );
+			if ( 1 !== $replaced ) {
+				$this->redirect_config_repair( 'error', 'Nie udało się zmienić istniejącej definicji.' );
+			}
+		} else {
+			$inserted = false;
+			$markers = array(
+				"/^\s*require_once\s+ABSPATH\s*\.\s*['\"]wp-settings\.php['\"]\s*;/m",
+				"/^\s*require_once\s+.*wp-settings\.php.*;/m",
+			);
+			foreach ( $markers as $marker ) {
+				$updated = preg_replace( $marker, $definition . "\n" . '$0', $contents, 1, $replaced );
+				if ( 1 === $replaced ) {
+					$contents = $updated;
+					$inserted = true;
+					break;
+				}
+			}
+			if ( ! $inserted ) {
+				$this->redirect_config_repair( 'error', 'Nie znaleziono bezpiecznego miejsca na dodanie stałej przed załadowaniem WordPressa. Dodaj ją ręcznie w wp-config.php.' );
+			}
+		}
+
+		$backup = get_temp_dir() . 'wp-security-wp-config-' . hash( 'sha256', $config ) . '-' . gmdate( 'Ymd-His' ) . '.bak';
+		if ( ! @copy( $config, $backup ) ) {
+			$this->redirect_config_repair( 'error', 'Nie udało się utworzyć kopii zapasowej. Oryginalny plik nie został zmieniony.' );
+		}
+
+		$temp = dirname( $config ) . '/.wp-security-config-' . wp_generate_password( 12, false, false ) . '.tmp';
+		$permissions = @fileperms( $config );
+		if ( false === @file_put_contents( $temp, $contents, LOCK_EX ) ) {
+			@unlink( $backup );
+			$this->redirect_config_repair( 'error', 'Nie udało się zapisać pliku tymczasowego. Oryginalny plik nie został zmieniony.' );
+		}
+		if ( false !== $permissions ) {
+			@chmod( $temp, $permissions & 0777 );
+		}
+		if ( ! @rename( $temp, $config ) ) {
+			@unlink( $temp );
+			@unlink( $backup );
+			$this->redirect_config_repair( 'error', 'Nie udało się podmienić wp-config.php. Oryginalny plik pozostał bez zmian.' );
+		}
+
+		$this->log_event( 'config_security_repaired', 'info', 'Naprawiono ustawienie ' . $constant . ' z panelu WP Security.', get_current_user_id() );
+		$this->redirect_config_repair( 'success', 'Zmieniono ' . $constant . '. Zmiana będzie aktywna po przeładowaniu WordPressa.' );
+	}
+
+	private function redirect_config_repair( $status, $message ) {
+		set_transient( 'wp_security_config_repair_' . get_current_user_id(), array( 'status' => $status, 'message' => $message ), 60 );
+		wp_safe_redirect( admin_url( 'options-general.php?page=wp-security&config-repair=' . rawurlencode( $status ) ) );
+		exit;
+	}
+
 	private function audit_status_meta( $label, $status ) {
 		if ( 'Awaryjne wyłączenie 2FA' === $label && 'Aktywne' === $status ) {
 			return array( 'level' => 'warning', 'symbol' => '!' );
@@ -983,6 +1085,14 @@ final class WP_Security {
 		<div class="wrap">
 			<h1><?php esc_html_e( 'WP Security', 'wp-security' ); ?></h1>
 			<p><?php esc_html_e( 'Zarządzaj podstawowymi zabezpieczeniami tej instalacji WordPressa.', 'wp-security' ); ?></p>
+			<?php
+			$config_repair_notice = get_transient( 'wp_security_config_repair_' . get_current_user_id() );
+			if ( $config_repair_notice ) {
+				delete_transient( 'wp_security_config_repair_' . get_current_user_id() );
+				$notice_class = 'success' === $config_repair_notice['status'] ? 'notice-success' : 'notice-error';
+				echo '<div class="notice ' . esc_attr( $notice_class ) . ' is-dismissible"><p>' . esc_html( $config_repair_notice['message'] ) . '</p></div>';
+			}
+			?>
 			<?php if ( isset( $_GET['settings-updated'] ) && 'true' === sanitize_text_field( wp_unslash( $_GET['settings-updated'] ) ) ) : ?>
 				<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Ustawienia zostały zapisane.', 'wp-security' ); ?></p></div>
 			<?php endif; ?>
@@ -1085,7 +1195,13 @@ final class WP_Security {
 					<tr>
 						<th scope="row"><?php echo esc_html( $audit[0] ); ?></th>
 						<td><span class="wp-security-audit-status is-<?php echo esc_attr( $meta['level'] ); ?>"><span class="symbol" aria-hidden="true"><?php echo esc_html( $meta['symbol'] ); ?></span><?php echo esc_html( $audit[1] ); ?></span></td>
-						<td><span><?php echo esc_html( $audit[2] ); ?></span><span class="wp-security-audit-description"><?php echo esc_html( $this->audit_recommendation( $audit[0], $audit[1] ) ); ?></span></td>
+						<td><span><?php echo esc_html( $audit[2] ); ?></span><span class="wp-security-audit-description"><?php echo esc_html( $this->audit_recommendation( $audit[0], $audit[1] ) ); ?></span>
+							<?php if ( 'WP_DEBUG_DISPLAY' === $audit[0] && 'Ostrzeżenie' === $audit[1] ) : ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:9px"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="wp_debug_display"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Napraw automatycznie', 'wp-security' ); ?></button></form>
+							<?php elseif ( 'DISALLOW_FILE_EDIT' === $audit[0] && 'Zalecenie' === $audit[1] ) : ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:9px"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="disallow_file_edit"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Napraw automatycznie', 'wp-security' ); ?></button></form>
+							<?php endif; ?>
+						</td>
 					</tr>
 				<?php endforeach; ?>
 				</tbody>
