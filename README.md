@@ -35,7 +35,9 @@ Do not add a per-plugin updater, manifest, webhook, or custom update cron.
 3. Copy the Site key and Secret key into **Settings → WP Security → CAPTCHA logowania**.
 4. Enable Turnstile and save the settings.
 
-Turnstile is disabled by default until keys are configured. When enabled, verification fails closed: a missing/invalid token or an unavailable verification service prevents login. The integration protects the standard WordPress login form (`wp-login.php`); custom login forms and third-party authentication flows need their own integration.
+For deployments that keep secrets outside the database, define `WP_SECURITY_TURNSTILE_SITE_KEY` and `WP_SECURITY_TURNSTILE_SECRET_KEY` in `wp-config.php`. These constants override the corresponding database values; the secret constant is never exposed in the admin form.
+
+Turnstile is disabled by default until keys are configured. When enabled, verification fails closed: a missing/invalid token or an unavailable verification service prevents login. The server also validates the returned hostname and the `login` action. The Secret key is never rendered back into the settings form; leave its field empty to keep the stored key, or explicitly select the removal option to delete it. The integration protects the standard WordPress login form (`wp-login.php`); custom login forms and third-party authentication flows need their own integration.
 
 ## Notes
 
