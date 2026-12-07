@@ -1230,9 +1230,9 @@ final class WP_Security {
 
 		$settings = $this->settings();
 		?>
-		<div class="wrap">
+		<div class="wrap wp-security-admin">
 			<h1><?php esc_html_e( 'WP Security', 'wp-security' ); ?></h1>
-			<p><?php esc_html_e( 'Zarządzaj podstawowymi zabezpieczeniami tej instalacji WordPressa.', 'wp-security' ); ?></p>
+			<p class="wp-security-page-intro"><?php esc_html_e( 'Zarządzaj podstawowymi zabezpieczeniami tej instalacji WordPressa.', 'wp-security' ); ?></p>
 			<?php
 			$config_repair_notice = get_transient( 'wp_security_config_repair_' . get_current_user_id() );
 			if ( $config_repair_notice ) {
@@ -1246,28 +1246,60 @@ final class WP_Security {
 			<?php endif; ?>
 
 				<style>
-					.wp-security-setting-control{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:2px 0 8px}
+					/* WP Security — spójny, nowoczesny interfejs panelu */
+					.wp-security-admin{max-width:1180px}
+					.wp-security-admin>h1{font-size:26px;font-weight:650;letter-spacing:-.025em;margin:24px 0 6px}
+					.wp-security-admin>.wp-security-page-intro{font-size:14px;color:#646970;margin:0 0 22px}
+					.wp-security-tabs{display:flex;gap:4px;max-width:none;overflow-x:auto;border:1px solid #e2e5e9;border-radius:12px 12px 0 0;background:#f8f9fb;padding:7px 8px 0;margin:22px 0 0;scrollbar-width:thin}
+					.wp-security-tabs button{appearance:none;flex:0 0 auto;background:transparent;border:0;border-bottom:3px solid transparent;border-radius:8px 8px 0 0;padding:13px 17px;margin:0;color:#626b78;font-size:13px;font-weight:600;cursor:pointer;transition:background .16s,color .16s}
+					.wp-security-tabs button:hover{background:#eef2f7;color:#1d2327}
+					.wp-security-tabs button[aria-selected="true"]{color:#1769aa;background:#fff;border-bottom-color:#2271b1}
+					.wp-security-tabs button:focus-visible{outline:2px solid #2271b1;outline-offset:-3px}
+					.wp-security-tab-panel{box-sizing:border-box;max-width:none;padding:28px 30px;margin:0 0 22px;background:#fff;border:1px solid #e2e5e9;border-top:0;border-radius:0 0 12px 12px;box-shadow:0 5px 20px rgba(20,35,55,.035)}
+					.wp-security-tab-panel[hidden]{display:none}
+					.wp-security-tab-panel>h2{font-size:19px;font-weight:650;letter-spacing:-.015em;margin:0 0 8px;color:#202833}
+					.wp-security-tab-panel>h3{font-size:15px;font-weight:650;margin:30px 0 12px;padding-top:22px;border-top:1px solid #edf0f3;color:#202833}
+					.wp-security-tab-panel>p{color:#687383;line-height:1.65}
+					.wp-security-setting-control{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 7px}
 					.wp-security-setting-control .description{flex-basis:100%;margin:0 0 0 58px}
-					.wp-security-setting-label{font-weight:500;line-height:1.55;max-width:760px}
+					.wp-security-setting-label{font-weight:600;line-height:1.5;color:#293342;max-width:760px}
 					.wp-security-toggle{position:relative;display:inline-flex;align-items:center;flex:0 0 46px;width:46px;height:26px;margin:0;cursor:pointer}
 					.wp-security-toggle input{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
-					.wp-security-toggle-track{display:block;width:46px;height:26px;border-radius:20px;background:#8c8f94;position:relative;transition:background .18s ease;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
-					.wp-security-toggle-track:after{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .18s ease}
-					.wp-security-toggle input:checked + .wp-security-toggle-track{background:#16834a}
-					.wp-security-toggle input:checked + .wp-security-toggle-track:after{transform:translateX(20px)}
-					.wp-security-toggle input:focus-visible + .wp-security-toggle-track{outline:2px solid #2271b1;outline-offset:3px}
+					.wp-security-toggle-track{display:block;width:46px;height:26px;border-radius:20px;background:#a7adb7;position:relative;transition:background .18s ease;box-shadow:inset 0 0 0 1px rgba(20,30,45,.08)}
+					.wp-security-toggle-track:after{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.2);transition:transform .18s ease}
+					.wp-security-toggle input:checked+.wp-security-toggle-track{background:#16834a}
+					.wp-security-toggle input:checked+.wp-security-toggle-track:after{transform:translateX(20px)}
+					.wp-security-toggle input:focus-visible+.wp-security-toggle-track{outline:2px solid #2271b1;outline-offset:3px}
 					.wp-security-toggle:hover .wp-security-toggle-track{filter:brightness(.96)}
-					.wp-security-tab-panel .form-table th{width:230px;padding-top:22px}
-					.wp-security-tab-panel .form-table td{padding-top:18px;padding-bottom:18px}
-					.wp-security-tab-panel .form-table tr+tr{border-top:1px solid #f0f0f1}
-					.wp-security-tab-panel .form-table .description{line-height:1.55}
-					.wp-security-tabs{display:flex;gap:6px;border-bottom:1px solid #c3c4c7;margin:22px 0 0;max-width:980px}
-					.wp-security-tabs button{appearance:none;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 18px;margin:0 0 -1px;color:#50575e;font-size:14px;font-weight:600;cursor:pointer}
-					.wp-security-tabs button[aria-selected="true"]{color:#2271b1;border-bottom-color:#2271b1}
-					.wp-security-tabs button:focus-visible{outline:2px solid #2271b1;outline-offset:2px}
-					.wp-security-tab-panel{box-sizing:border-box;max-width:980px;padding:20px 24px;margin:16px 0 0}
-					.wp-security-tab-panel[hidden]{display:none}
-					@media(max-width:782px){.wp-security-tabs{overflow-x:auto}.wp-security-tabs button{white-space:nowrap;padding:11px 12px}.wp-security-tab-panel{padding:16px}}
+					.wp-security-tab-panel .form-table{border-collapse:separate;border-spacing:0;width:100%;margin:12px 0 22px}
+					.wp-security-tab-panel .form-table th{width:230px;padding:22px 22px 22px 0;color:#293342;font-size:13px;font-weight:650;vertical-align:top}
+					.wp-security-tab-panel .form-table td{padding:18px 0 20px;vertical-align:top}
+					.wp-security-tab-panel .form-table tr+tr th,.wp-security-tab-panel .form-table tr+tr td{border-top:1px solid #edf0f3}
+					.wp-security-tab-panel .form-table .description,.wp-security-tab-panel .description{font-size:12px;line-height:1.65;color:#788392;margin-top:8px}
+					.wp-security-tab-panel input[type="text"],.wp-security-tab-panel input[type="email"],.wp-security-tab-panel input[type="password"],.wp-security-tab-panel input[type="number"]{min-height:39px;border:1px solid #d5dbe3;border-radius:7px;padding:6px 11px;box-shadow:none;max-width:100%;transition:border-color .15s,box-shadow .15s}
+					.wp-security-tab-panel input:focus{border-color:#2271b1;box-shadow:0 0 0 3px rgba(34,113,177,.12);outline:0}
+					.wp-security-tab-panel input.small-text{width:82px;min-height:36px}
+					.wp-security-tab-panel input.regular-text{width:min(100%,440px)}
+					.wp-security-tab-panel .button,.wp-security-admin .button{border-radius:7px;min-height:36px;padding:3px 14px;font-weight:600}
+					.wp-security-admin .button-primary{background:#2864e8;border-color:#2864e8;box-shadow:0 2px 5px rgba(40,100,232,.16)}
+					.wp-security-admin .button-primary:hover{background:#1e54cc;border-color:#1e54cc}
+					.wp-security-admin .submit{padding:0;margin:18px 0 8px}
+					.wp-security-config-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:22px 2px;border-bottom:1px solid #edf0f3}
+					.wp-security-config-row:last-of-type{border-bottom:0}
+					.wp-security-config-copy{max-width:760px}
+					.wp-security-config-copy strong{display:block;margin-bottom:6px;font-size:14px;color:#293342}
+					.wp-security-config-copy p{margin:4px 0;color:#687383;line-height:1.6}
+					.wp-security-audit-list{max-width:none;border-color:#e2e5e9;border-radius:10px}
+					.wp-security-audit-list th,.wp-security-audit-list td{padding:15px 17px}
+					.wp-security-audit-list thead th{background:#f7f9fb;color:#596575;font-size:11px;text-transform:uppercase;letter-spacing:.045em}
+					.wp-security-audit-list tbody tr:hover{background:#fbfcfe}
+					.wp-security-audit-count{border-color:#e2e5e9;border-radius:9px;padding:11px 14px}
+					.wp-security-audit-count strong{font-size:23px}
+					.wp-security-audit-intro{align-items:center}
+					.wp-security-admin .notice{border-radius:8px;margin:16px 0;padding:5px 14px}
+					.wp-security-admin label:not(.wp-security-toggle){line-height:2.2}
+					.wp-security-admin .wp-security-clear-secret{display:inline-flex;align-items:center;gap:10px;margin:2px 0 0;color:#596575;font-size:12px}
+					@media(max-width:782px){.wp-security-tabs{border-radius:10px 10px 0 0}.wp-security-tabs button{white-space:nowrap;padding:12px 13px}.wp-security-tab-panel{padding:20px 17px}.wp-security-tab-panel .form-table,.wp-security-tab-panel .form-table tbody,.wp-security-tab-panel .form-table tr,.wp-security-tab-panel .form-table th,.wp-security-tab-panel .form-table td{display:block;width:auto}.wp-security-tab-panel .form-table th{padding:16px 0 5px}.wp-security-tab-panel .form-table td{padding:5px 0 17px}.wp-security-tab-panel .form-table tr+tr th{border-top:1px solid #edf0f3}.wp-security-config-row{align-items:flex-start}.wp-security-audit-intro{display:block}.wp-security-audit-summary{margin-top:16px}}
 				</style>
 				<div class="wp-security-tabs" role="tablist" aria-label="<?php esc_attr_e( 'Sekcje ustawień WP Security', 'wp-security' ); ?>">
 					<button type="button" role="tab" id="wp-security-tab-overview" aria-controls="wp-security-panel-overview" aria-selected="true"><?php esc_html_e( 'Przegląd', 'wp-security' ); ?></button>
@@ -1484,7 +1516,7 @@ final class WP_Security {
 									<input type="password" class="regular-text" id="wp-security-turnstile-secret-key" name="settings[turnstile_secret_key]" value="" autocomplete="new-password" placeholder="<?php echo esc_attr( $settings['turnstile_secret_key'] ? __( 'Klucz jest zapisany — wpisz nowy tylko, aby go zmienić', 'wp-security' ) : __( 'Wklej Secret key', 'wp-security' ) ); ?>">
 									<?php if ( ! empty( $settings['turnstile_secret_key'] ) ) : ?>
 										<p class="description"><?php esc_html_e( 'Klucz jest zapisany. Pozostaw pole puste, aby go zachować.', 'wp-security' ); ?></p>
-										<label><input type="checkbox" name="settings[clear_turnstile_secret]" value="1"> <?php esc_html_e( 'Usuń zapisany Secret key', 'wp-security' ); ?></label>
+										<label class="wp-security-clear-secret"><span><?php esc_html_e( 'Usuń zapisany Secret key', 'wp-security' ); ?></span><span class="wp-security-toggle"><input type="checkbox" name="settings[clear_turnstile_secret]" value="1"><span class="wp-security-toggle-track" aria-hidden="true"></span></span></label>
 									<?php endif; ?>
 								<?php endif; ?>
 								<p class="description"><?php esc_html_e( 'Secret key jest używany wyłącznie do weryfikacji po stronie serwera. Możesz też zdefiniować WP_SECURITY_TURNSTILE_SECRET_KEY w wp-config.php.', 'wp-security' ); ?></p>
