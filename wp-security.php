@@ -940,25 +940,6 @@ final class WP_Security {
 				<div class="notice notice-success is-dismissible"><p><?php esc_html_e( 'Ustawienia zostały zapisane.', 'wp-security' ); ?></p></div>
 			<?php endif; ?>
 
-			<h2><?php esc_html_e( 'Przegląd bezpieczeństwa', 'wp-security' ); ?></h2>
-			<table class="widefat striped" style="max-width:980px"><tbody>
-			<?php foreach ( $this->audit_results() as $audit ) : ?><tr><th><?php echo esc_html( $audit[0] ); ?></th><td><?php echo esc_html( $audit[1] ); ?></td><td><?php echo esc_html( $audit[2] ); ?></td></tr><?php endforeach; ?>
-			</tbody></table>
-			<p><a class="button" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security-events' ) ); ?>"><?php esc_html_e( 'Otwórz dziennik zdarzeń', 'wp-security' ); ?></a></p>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:12px 0">
-				<input type="hidden" name="action" value="wp_security_integrity_scan"><?php wp_nonce_field( 'wp_security_integrity_scan' ); ?>
-				<?php submit_button( __( 'Uruchom skan integralności plików', 'wp-security' ), 'secondary', 'submit', false ); ?>
-			</form>
-			<?php $scan = get_transient( 'wp_security_integrity_results' ); if ( false !== $scan ) : ?>
-				<div class="notice notice-<?php echo empty( $scan ) ? 'success' : 'warning'; ?>"><p><strong><?php echo empty( $scan ) ? esc_html__( 'Nie wykryto rozbieżności w sprawdzonych pozycjach.', 'wp-security' ) : esc_html( sprintf( 'Wykryto pozycji wymagających sprawdzenia: %d.', count( $scan ) ) ); ?></strong></p>
-				<?php if ( $scan ) : ?><ul><?php foreach ( $scan as $item ) : ?><li><code><?php echo esc_html( $item ); ?></code></li><?php endforeach; ?></ul><?php endif; ?>
-				<p><?php esc_html_e( 'To kontrola integralności i podejrzanych rozszerzeń, nie pełny skaner malware.', 'wp-security' ); ?></p></div>
-			<?php endif; ?>
-
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
-				<input type="hidden" name="action" value="wp_security_save">
-				<?php wp_nonce_field( 'wp_security_save' ); ?>
-
 				<style>
 					.wp-security-tabs{display:flex;gap:6px;border-bottom:1px solid #c3c4c7;margin:22px 0 0;max-width:980px}
 					.wp-security-tabs button{appearance:none;background:transparent;border:0;border-bottom:3px solid transparent;padding:12px 18px;margin:0 0 -1px;color:#50575e;font-size:14px;font-weight:600;cursor:pointer}
@@ -969,7 +950,8 @@ final class WP_Security {
 					@media(max-width:782px){.wp-security-tabs{overflow-x:auto}.wp-security-tabs button{white-space:nowrap;padding:11px 12px}.wp-security-tab-panel{padding:16px}}
 				</style>
 				<div class="wp-security-tabs" role="tablist" aria-label="<?php esc_attr_e( 'Sekcje ustawień WP Security', 'wp-security' ); ?>">
-					<button type="button" role="tab" id="wp-security-tab-access" aria-controls="wp-security-panel-access" aria-selected="true"><?php esc_html_e( 'Ochrona dostępu', 'wp-security' ); ?></button>
+					<button type="button" role="tab" id="wp-security-tab-overview" aria-controls="wp-security-panel-overview" aria-selected="true"><?php esc_html_e( 'Przegląd', 'wp-security' ); ?></button>
+					<button type="button" role="tab" id="wp-security-tab-access" aria-controls="wp-security-panel-access" aria-selected="false" tabindex="-1"><?php esc_html_e( 'Ochrona dostępu', 'wp-security' ); ?></button>
 					<button type="button" role="tab" id="wp-security-tab-captcha" aria-controls="wp-security-panel-captcha" aria-selected="false" tabindex="-1"><?php esc_html_e( 'CAPTCHA logowania', 'wp-security' ); ?></button>
 					<button type="button" role="tab" id="wp-security-tab-info" aria-controls="wp-security-panel-info" aria-selected="false" tabindex="-1"><?php esc_html_e( 'Ograniczanie ujawnianych informacji', 'wp-security' ); ?></button>
 				</div>
@@ -996,8 +978,29 @@ final class WP_Security {
 					});
 				})();
 				</script>
+			<div id="wp-security-panel-overview" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-overview">
+			<h2><?php esc_html_e( 'Przegląd bezpieczeństwa', 'wp-security' ); ?></h2>
+			<table class="widefat striped" style="max-width:980px"><tbody>
+			<?php foreach ( $this->audit_results() as $audit ) : ?><tr><th><?php echo esc_html( $audit[0] ); ?></th><td><?php echo esc_html( $audit[1] ); ?></td><td><?php echo esc_html( $audit[2] ); ?></td></tr><?php endforeach; ?>
+			</tbody></table>
+			<p><a class="button" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security-events' ) ); ?>"><?php esc_html_e( 'Otwórz dziennik zdarzeń', 'wp-security' ); ?></a></p>
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin:12px 0">
+				<input type="hidden" name="action" value="wp_security_integrity_scan"><?php wp_nonce_field( 'wp_security_integrity_scan' ); ?>
+				<?php submit_button( __( 'Uruchom skan integralności plików', 'wp-security' ), 'secondary', 'submit', false ); ?>
+			</form>
+			<?php $scan = get_transient( 'wp_security_integrity_results' ); if ( false !== $scan ) : ?>
+				<div class="notice notice-<?php echo empty( $scan ) ? 'success' : 'warning'; ?>"><p><strong><?php echo empty( $scan ) ? esc_html__( 'Nie wykryto rozbieżności w sprawdzonych pozycjach.', 'wp-security' ) : esc_html( sprintf( 'Wykryto pozycji wymagających sprawdzenia: %d.', count( $scan ) ) ); ?></strong></p>
+				<?php if ( $scan ) : ?><ul><?php foreach ( $scan as $item ) : ?><li><code><?php echo esc_html( $item ); ?></code></li><?php endforeach; ?></ul><?php endif; ?>
+				<p><?php esc_html_e( 'To kontrola integralności i podejrzanych rozszerzeń, nie pełny skaner malware.', 'wp-security' ); ?></p></div>
+			<?php endif; ?>
 
-				<div id="wp-security-panel-access" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-access"> 
+			</div>
+
+			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="wp_security_save">
+				<?php wp_nonce_field( 'wp_security_save' ); ?>
+
+				<div id="wp-security-panel-access" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-access" hidden> 
 					<h2><?php esc_html_e( 'Ochrona dostępu', 'wp-security' ); ?></h2>
 					<table class="form-table" role="presentation">
 						<tr>
