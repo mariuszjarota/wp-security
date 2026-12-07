@@ -687,10 +687,16 @@ final class WP_Security {
 		$uploads = wp_upload_dir();
 		$base = isset( $uploads['basedir'] ) && ! empty( $uploads['basedir'] ) ? $uploads['basedir'] : '';
 		$count = 0;
+		$scanned = 0;
 		if ( $base && is_dir( $base ) && is_readable( $base ) ) {
 			try {
 				$iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $base, FilesystemIterator::SKIP_DOTS ) );
 				foreach ( $iterator as $file ) {
+					$scanned++;
+					if ( $scanned > 20000 ) {
+						$results[] = 'Przerwano skan uploads po sprawdzeniu 20 000 wpisów — wynik jest częściowy.';
+						break;
+					}
 					if ( $file->isFile() && preg_match( '/\.(php[0-9]?|phtml|phar|cgi|pl|py|sh)$/i', $file->getFilename() ) ) {
 						$results[] = 'uploads/' . ltrim( str_replace( $base, '', $file->getPathname() ), DIRECTORY_SEPARATOR ) . ' (plik wykonywalny — sprawdź ręcznie)';
 						$count++;
@@ -714,19 +720,34 @@ final class WP_Security {
 
 	private function totp_secret( $user_id ) {
 		$stored = get_user_meta( $user_id, '_wp_security_totp_secret', true );
-		if ( ! $stored ) { return ''; }
-		$parts = explode( ':', $stored, 2 );
-		if ( count( $parts ) !== 2 || ! function_exists( 'openssl_decrypt' ) ) { return ''; }
-		$secret = openssl_decrypt( base64_decode( $parts[1] ), 'aes-256-cbc', hash( 'sha256', wp_salt( 'auth' ), true ), 0, base64_decode( $parts[0] ) );
+		if ( ! $stored || ! function_exists( 'openssl_decrypt' ) ) {
+			return '';
+		}
+		$parts = explode( ':', $stored );
+		if ( count( $parts ) !== 4 || 'v1' !== $parts[0] ) {
+			return '';
+		}
+		$iv  = base64_decode( $parts[1], true );
+		$tag = base64_decode( $parts[2], true );
+		$data = base64_decode( $parts[3], true );
+		if ( false === $iv || false === $tag || false === $data || 12 !== strlen( $iv ) || 16 !== strlen( $tag ) ) {
+			return '';
+		}
+		$secret = openssl_decrypt( $data, 'aes-256-gcm', hash( 'sha256', wp_salt( 'auth' ), true ), OPENSSL_RAW_DATA, $iv, $tag );
 		return is_string( $secret ) ? $secret : '';
 	}
 
 	private function store_totp_secret( $user_id, $secret ) {
-		if ( ! function_exists( 'openssl_encrypt' ) ) { return false; }
-		$iv = random_bytes( 16 );
-		$encrypted = openssl_encrypt( $secret, 'aes-256-cbc', hash( 'sha256', wp_salt( 'auth' ), true ), 0, $iv );
-		if ( false === $encrypted ) { return false; }
-		update_user_meta( $user_id, '_wp_security_totp_secret', base64_encode( $iv ) . ':' . base64_encode( $encrypted ) );
+		if ( ! function_exists( 'openssl_encrypt' ) ) {
+			return false;
+		}
+		$iv = random_bytes( 12 );
+		$tag = '';
+		$encrypted = openssl_encrypt( $secret, 'aes-256-gcm', hash( 'sha256', wp_salt( 'auth' ), true ), OPENSSL_RAW_DATA, $iv, $tag, '', 16 );
+		if ( false === $encrypted || 16 !== strlen( $tag ) ) {
+			return false;
+		}
+		update_user_meta( $user_id, '_wp_security_totp_secret', 'v1:' . base64_encode( $iv ) . ':' . base64_encode( $tag ) . ':' . base64_encode( $encrypted ) );
 		return true;
 	}
 
