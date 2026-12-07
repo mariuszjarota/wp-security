@@ -1387,13 +1387,6 @@ final class WP_Security {
 					.wp-security-config-copy{max-width:680px}
 					.wp-security-config-copy strong{display:block;margin-bottom:5px}
 					.wp-security-config-copy p{margin:4px 0;color:#646970}
-					.wp-security-switch{position:relative;display:inline-flex;align-items:center;flex-shrink:0}
-					.wp-security-switch input{position:absolute;opacity:0;width:1px;height:1px}
-					.wp-security-switch-ui{display:block;width:46px;height:25px;border-radius:20px;background:#8c8f94;position:relative;cursor:pointer;transition:background .15s}
-					.wp-security-switch-ui:after{content:"";position:absolute;width:19px;height:19px;left:3px;top:3px;background:#fff;border-radius:50%;transition:transform .15s}
-					.wp-security-switch input:checked + .wp-security-switch-ui{background:#2271b1}
-					.wp-security-switch input:checked + .wp-security-switch-ui:after{transform:translateX(21px)}
-					.wp-security-switch input:focus-visible + .wp-security-switch-ui{outline:2px solid #2271b1;outline-offset:3px}
 					@media(max-width:600px){.wp-security-config-row{align-items:flex-start}.wp-security-config-copy{font-size:13px}}
 				</style>
 				<div class="wp-security-config-row">
@@ -1404,7 +1397,7 @@ final class WP_Security {
 					</div>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="wp-security-config-toggle">
 						<input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="wp_debug_display"><input type="hidden" name="config_enabled" value="0"><?php wp_nonce_field( 'wp_security_repair_config' ); ?>
-						<label class="wp-security-switch"><span class="screen-reader-text"><?php esc_html_e( 'Włącz lub wyłącz wyświetlanie błędów PHP', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ); ?> onchange="this.form.submit()"><span class="wp-security-switch-ui" aria-hidden="true"></span></label>
+						<label class="wp-security-toggle"><span class="screen-reader-text"><?php esc_html_e( 'Włącz lub wyłącz wyświetlanie błędów PHP', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ); ?> onchange="this.form.submit()"><span class="wp-security-toggle-track" aria-hidden="true"></span></label>
 					</form>
 				</div>
 				<div class="wp-security-config-row">
@@ -1415,7 +1408,7 @@ final class WP_Security {
 					</div>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="wp-security-config-toggle">
 						<input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="disallow_file_edit"><input type="hidden" name="config_enabled" value="0"><?php wp_nonce_field( 'wp_security_repair_config' ); ?>
-						<label class="wp-security-switch"><span class="screen-reader-text"><?php esc_html_e( 'Zablokuj lub udostępnij edytor plików', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ); ?> onchange="this.form.submit()"><span class="wp-security-switch-ui" aria-hidden="true"></span></label>
+						<label class="wp-security-toggle"><span class="screen-reader-text"><?php esc_html_e( 'Zablokuj lub udostępnij edytor plików', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ); ?> onchange="this.form.submit()"><span class="wp-security-toggle-track" aria-hidden="true"></span></label>
 					</form>
 				</div>
 				<p class="description" style="margin-top:16px"><?php esc_html_e( 'Jeśli wp-config.php jest niezapisywalny, zawiera kilka definicji lub niestandardową wartość, zmiana zostanie przerwana. Kopie zapasowe są zapisywane w katalogu tymczasowym serwera.', 'wp-security' ); ?></p>
