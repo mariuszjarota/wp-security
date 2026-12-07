@@ -1,15 +1,23 @@
 # WP Security — roadmap
 
-## Implementation order
+## Implementation status
 
 - [x] **1. Harden Cloudflare Turnstile** — validate hostname and action, bound token size, validate HTTP response, support wp-config.php constants, and avoid rendering the stored secret in the admin form.
 - [x] **2. Brute-force protection** — configurable IP-based attempt limits and temporary lockouts, with explicit reverse-proxy caveats and an emergency recovery constant.
-- [ ] **3. Security event log** — record relevant authentication and administrative security events with retention limits and no credentials or tokens.
-- [ ] **4. Security dashboard** — show protection status, actionable warnings, and recent events.
-- [ ] **5. WordPress configuration audit** — inspect core/plugin/theme versions, HTTPS, debug settings, file editing, and selected permissions without making disruptive changes automatically.
-- [ ] **6. File integrity monitoring** — verify WordPress core checksums and identify suspicious executable files in uploads; avoid claiming full malware detection.
-- [ ] **7. Administrator two-factor authentication** — optional TOTP-based 2FA with recovery codes and a safe enrollment/recovery flow.
-- [ ] **8. Notifications** — configurable email alerts for high-signal security events, with throttling.
+- [x] **3. Security event log** — authentication, user/role and plugin events, settings changes, integrity and 2FA events; bounded to 2,000 rows with configurable retention. Secrets and IP addresses are excluded.
+- [x] **4. Security dashboard** — protection/configuration overview, update status, 2FA coverage, links to the event log and manual integrity scan.
+- [x] **5. WordPress configuration audit** — HTTPS detection, debug flags, file editing/modification controls, core/PHP versions, plugin/theme update counts and uploads writability.
+- [x] **6. File integrity monitoring** — manual official WordPress core checksum comparison and executable-extension scan in uploads; reports unavailable checksums and does not claim malware detection.
+- [x] **7. Administrator two-factor authentication** — optional TOTP, encrypted secret storage, one-time hashed recovery codes, confirmation flow and per-IP/user throttling.
+- [x] **8. Notifications** — optional warning/critical email alerts with per-event throttling.
+
+## Operational notes
+
+- The integrity scan is manual and read-only; it does not quarantine or delete files.
+- The TOTP feature is optional per administrator; administrators must enroll themselves from their profile.
+- Email notifications require working WordPress mail delivery and are disabled by default.
+- Reverse-proxy-aware brute-force protection still requires correct server-side client IP configuration; forwarded headers are not trusted by the plugin.
+- File checksums cover WordPress core only. Plugin/theme integrity and comprehensive malware scanning are outside the current scope.
 
 ## Engineering requirements
 
