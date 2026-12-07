@@ -507,7 +507,10 @@ final class WP_Security {
 			KEY event_type (event_type)
 		) {$charset};";
 		dbDelta( $sql );
-		update_option( 'wp_security_event_db_version', '1', false );
+		$installed = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) );
+		if ( $installed === $table ) {
+			update_option( 'wp_security_event_db_version', '1', false );
+		}
 	}
 
 	/**
@@ -624,7 +627,7 @@ final class WP_Security {
 		check_admin_referer( 'wp_security_clear_events' );
 		global $wpdb;
 		$table = $wpdb->prefix . 'wp_security_events';
-		$wpdb->query( "TRUNCATE TABLE {$table}" );
+		$wpdb->query( "DELETE FROM {$table}" );
 		$this->log_event( 'event_log_cleared', 'warning', 'Administrator wyczyścił dziennik zdarzeń.' );
 		wp_safe_redirect( admin_url( 'options-general.php?page=wp-security-events' ) );
 		exit;
