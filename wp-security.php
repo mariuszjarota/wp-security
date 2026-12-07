@@ -72,6 +72,7 @@ final class WP_Security {
 		add_filter( 'the_generator', array( $this, 'filter_generator' ) );
 		add_action( 'send_headers', array( $this, 'send_security_headers' ) );
 		add_action( 'admin_menu', array( $this, 'admin_menu' ) );
+		add_action( 'wp_dashboard_setup', array( $this, 'register_dashboard_widget' ) );
 		add_action( 'admin_post_wp_security_save', array( $this, 'save_settings' ) );
 		add_action( 'admin_post_wp_security_repair_config', array( $this, 'repair_config_setting' ) );
 		add_action( 'login_enqueue_scripts', array( $this, 'enqueue_turnstile_script' ) );
@@ -1062,6 +1063,129 @@ final class WP_Security {
 		}
 		return new WP_Error( 'wp_security_2fa_required', __( 'Wprowadź poprawny kod uwierzytelniania dwuskładnikowego.', 'wp-security' ) );
 	}
+
+	/**
+	 * Register the WP Security overview widget on the WordPress dashboard.
+	 */
+	public function register_dashboard_widget() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		wp_add_dashboard_widget(
+			'wp_security_dashboard_widget',
+			__( 'WP Security — stan zabezpieczeń', 'wp-security' ),
+			array( $this, 'render_dashboard_widget' )
+		);
+	}
+
+	/**
+	 * Render a concise dashboard summary combining the audit and recent security log.
+	 */
+	public function render_dashboard_widget() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		global $wpdb;
+		$table       = $wpdb->prefix . 'wp_security_events';
+		$table_found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+		$log_ready   = ( $table === $table_found );
+		$log_count   = 0;
+		$events      = array();
+
+		if ( $log_ready ) {
+			$since = gmdate( 'Y-m-d H:i:s', time() - DAY_IN_SECONDS );
+			$log_count = (int) $wpdb->get_var(
+				$wpdb->prepare(
+					"SELECT COUNT(*) FROM {$table} WHERE severity IN ('warning','critical') AND created_at >= %s",
+					$since
+				)
+			);
+			$events = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT created_at, event_type, severity, details FROM {$table} WHERE severity IN ('warning','critical') AND created_at >= %s ORDER BY id DESC LIMIT 3",
+					$since
+				)
+			);
+		}
+
+		$audit_issues = 0;
+		$audit_critical = 0;
+		foreach ( $this->audit_results() as $audit ) {
+			$meta = $this->audit_status_meta( $audit[0], $audit[1] );
+			if ( 'warning' === $meta['level'] || 'critical' === $meta['level'] ) {
+				$audit_issues++;
+			}
+			if ( 'critical' === $meta['level'] ) {
+				$audit_critical++;
+			}
+		}
+
+		$has_issues = ( $audit_issues > 0 || ( $log_ready && $log_count > 0 ) );
+		$unknown    = ! $log_ready;
+		$status_class = $unknown ? 'is-unknown' : ( $has_issues ? ( $audit_critical > 0 ? 'is-critical' : 'is-warning' ) : 'is-good' );
+		$status_text  = $unknown ? __( 'Niepełny status', 'wp-security' ) : ( $has_issues ? __( 'Wymaga uwagi', 'wp-security' ) : __( 'Wszystko w porządku', 'wp-security' ) );
+		?>
+		<style>
+			#wp-security-dashboard-widget .inside{margin:0;padding:0}
+			.wp-security-dash{padding:16px}
+			.wp-security-dash-status{display:flex;align-items:center;gap:12px;padding:13px 15px;border-radius:6px;background:#edfaef;border:1px solid #b8e3c0}
+			.wp-security-dash-status.is-warning{background:#fcf8e8;border-color:#ead58a}
+			.wp-security-dash-status.is-critical{background:#fcf0f1;border-color:#e7b6ba}
+			.wp-security-dash-status.is-unknown{background:#f0f0f1;border-color:#c3c4c7}
+			.wp-security-dash-icon{display:flex;align-items:center;justify-content:center;width:34px;height:34px;flex:0 0 34px;border-radius:50%;background:#d7f0dc;color:#176b2c;font-size:19px;font-weight:700}
+			.is-warning .wp-security-dash-icon{background:#f7e9b5;color:#795b00}
+			.is-critical .wp-security-dash-icon{background:#f2d3d5;color:#a1262e}
+			.is-unknown .wp-security-dash-icon{background:#dcdcde;color:#50575e}
+			.wp-security-dash-status strong{display:block;font-size:14px}
+			.wp-security-dash-status small{display:block;margin-top:3px;color:#50575e}
+			.wp-security-dash-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+			.wp-security-dash-stat{padding:12px;border:1px solid #dcdcde;border-radius:5px}
+			.wp-security-dash-stat strong{display:block;font-size:22px;line-height:1.3}
+			.wp-security-dash-stat span{display:block;color:#646970;font-size:12px}
+			.wp-security-dash-events{margin:12px 0 0;padding:0;list-style:none}
+			.wp-security-dash-events li{padding:9px 0;border-top:1px solid #dcdcde}
+			.wp-security-dash-events strong{display:block}
+			.wp-security-dash-events small{color:#646970}
+			.wp-security-dash-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+			@media(max-width:500px){.wp-security-dash-stats{grid-template-columns:1fr}}
+		</style>
+		<div class="wp-security-dash">
+			<div class="wp-security-dash-status <?php echo esc_attr( $status_class ); ?>">
+				<span class="wp-security-dash-icon" aria-hidden="true"><?php echo $unknown ? 'i' : ( $has_issues ? '!' : '✓' ); ?></span>
+				<div><strong><?php echo esc_html( $status_text ); ?></strong><small><?php
+					if ( $unknown ) {
+						esc_html_e( 'Nie można odczytać dziennika zdarzeń. Nie oznaczamy witryny jako bezpiecznej bez tej kontroli.', 'wp-security' );
+					} elseif ( $has_issues ) {
+						esc_html_e( 'Wykryto problemy w audycie lub ostrzeżenia/krytyczne zdarzenia w dzienniku z ostatnich 24 godzin.', 'wp-security' );
+					} else {
+						esc_html_e( 'Audyt nie wykrył problemów, a dziennik nie zawiera ostrzeżeń ani zdarzeń krytycznych z ostatnich 24 godzin.', 'wp-security' );
+					}
+				?></small></div>
+			</div>
+			<div class="wp-security-dash-stats">
+				<div class="wp-security-dash-stat"><strong><?php echo esc_html( $audit_issues ); ?></strong><span><?php esc_html_e( 'Problemów w audycie', 'wp-security' ); ?></span></div>
+				<div class="wp-security-dash-stat"><strong><?php echo $log_ready ? esc_html( $log_count ) : '—'; ?></strong><span><?php esc_html_e( 'Alertów w logu · 24 h', 'wp-security' ); ?></span></div>
+				<div class="wp-security-dash-stat"><strong><?php echo esc_html( $audit_critical ); ?></strong><span><?php esc_html_e( 'Problemów krytycznych', 'wp-security' ); ?></span></div>
+			</div>
+			<?php if ( $events ) : ?>
+				<h3><?php esc_html_e( 'Ostatnie ostrzeżenia i alerty', 'wp-security' ); ?></h3>
+				<ul class="wp-security-dash-events">
+					<?php foreach ( $events as $event ) : ?>
+						<li><strong><?php echo esc_html( $event->details ? $event->details : $event->event_type ); ?></strong><small><?php echo esc_html( $event->created_at . ' UTC · ' . strtoupper( $event->severity ) ); ?></small></li>
+					<?php endforeach; ?>
+				</ul>
+			<?php elseif ( $log_ready ) : ?>
+				<p><?php esc_html_e( 'Brak ostrzeżeń i alertów w dzienniku z ostatnich 24 godzin.', 'wp-security' ); ?></p>
+			<?php endif; ?>
+			<div class="wp-security-dash-actions">
+				<a class="button button-primary" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security' ) ); ?>"><?php esc_html_e( 'Przegląd zabezpieczeń', 'wp-security' ); ?></a>
+				<a class="button" href="<?php echo esc_url( admin_url( 'options-general.php?page=wp-security-events' ) ); ?>"><?php esc_html_e( 'Dziennik zdarzeń', 'wp-security' ); ?></a>
+			</div>
+		</div>
+		<?php
+	}
+
 
 	/**
 	 * Add settings page.
