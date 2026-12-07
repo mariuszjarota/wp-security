@@ -89,8 +89,7 @@ final class WP_Security {
 		add_action( 'admin_menu', array( $this, 'add_event_log_page' ) );
 		add_action( 'admin_post_wp_security_integrity_scan', array( $this, 'run_integrity_scan' ) );
 		add_action( 'admin_post_wp_security_clear_events', array( $this, 'clear_events' ) );
-		add_action( 'show_user_profile', array( $this, 'render_2fa_profile' ) );
-		add_action( 'edit_user_profile', array( $this, 'render_2fa_profile' ) );
+		add_action( 'admin_notices', array( $this, 'render_2fa_profile' ) );
 		add_action( 'admin_post_wp_security_2fa_setup', array( $this, 'handle_2fa_setup' ) );
 		add_filter( 'authenticate', array( $this, 'verify_admin_totp' ), 99, 3 );
 	}
@@ -804,33 +803,35 @@ final class WP_Security {
 		return false;
 	}
 
-	public function render_2fa_profile( $user ) {
-		if ( ! current_user_can( 'manage_options' ) || (int) get_current_user_id() !== (int) $user->ID ) {
+	public function render_2fa_profile() {
+		global $pagenow;
+		$user_id = get_current_user_id();
+		if ( 'profile.php' !== $pagenow || ! current_user_can( 'manage_options' ) || ! $user_id ) {
 			return;
 		}
-		$active  = get_user_meta( $user->ID, '_wp_security_totp_enabled', true );
-		$pending = get_user_meta( $user->ID, '_wp_security_totp_pending', true );
-		$codes   = get_transient( 'wp_security_recovery_once_' . $user->ID );
+		$active  = get_user_meta( $user_id, '_wp_security_totp_enabled', true );
+		$pending = get_user_meta( $user_id, '_wp_security_totp_pending', true );
+		$codes   = get_transient( 'wp_security_recovery_once_' . $user_id );
 		if ( $codes ) {
-			delete_transient( 'wp_security_recovery_once_' . $user->ID );
+			delete_transient( 'wp_security_recovery_once_' . $user_id );
 		}
 		?>
-		<h2 id="wp-security-totp"><?php esc_html_e( 'WP Security — uwierzytelnianie dwuskładnikowe', 'wp-security' ); ?></h2>
-		<table class="form-table"><tr><th><?php esc_html_e( 'Status 2FA', 'wp-security' ); ?></th><td>
-		<?php if ( $active ) : ?>
-			<p><strong><?php esc_html_e( 'Aktywne', 'wp-security' ); ?></strong></p>
-			<?php if ( $codes ) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e( 'Zapisz kody odzyskiwania — zostaną pokazane tylko raz:', 'wp-security' ); ?></strong></p><code><?php echo esc_html( implode( '  ', $codes ) ); ?></code></div><?php endif; ?>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="disable"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Wyłącz 2FA dla tego konta', 'wp-security' ), 'delete', 'submit', false ); ?></form>
-		<?php else : ?>
-			<p><?php esc_html_e( 'Nieaktywne. Włącz 2FA dla tego konta administratora.', 'wp-security' ); ?></p>
-			<?php if ( ! $pending ) : ?>
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="begin"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Rozpocznij konfigurację 2FA', 'wp-security' ), 'secondary', 'submit', false ); ?></form>
+		<div class="notice notice-info" style="padding:12px 16px;max-width:900px">
+			<h2 id="wp-security-totp"><?php esc_html_e( 'WP Security — uwierzytelnianie dwuskładnikowe', 'wp-security' ); ?></h2>
+			<?php if ( $active ) : ?>
+				<p><strong><?php esc_html_e( '2FA jest aktywne dla tego konta.', 'wp-security' ); ?></strong></p>
+				<?php if ( $codes ) : ?><div class="notice notice-warning"><p><strong><?php esc_html_e( 'Zapisz kody odzyskiwania — zostaną pokazane tylko raz:', 'wp-security' ); ?></strong></p><code><?php echo esc_html( implode( '  ', $codes ) ); ?></code></div><?php endif; ?>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="disable"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Wyłącz 2FA dla tego konta', 'wp-security' ), 'delete', 'submit', false ); ?></form>
 			<?php else : ?>
-				<p><?php esc_html_e( 'Dodaj ten klucz do aplikacji TOTP (np. Aegis, 2FAS lub Google Authenticator), a następnie potwierdź kodem:', 'wp-security' ); ?></p><p><code><?php echo esc_html( $pending ); ?></code></p>
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="confirm"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><?php submit_button( __( 'Potwierdź i włącz 2FA', 'wp-security' ), 'primary', 'submit', false ); ?></form>
+				<p><?php esc_html_e( '2FA nie jest aktywne. Włącz je dla tego konta administratora.', 'wp-security' ); ?></p>
+				<?php if ( ! $pending ) : ?>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="begin"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Rozpocznij konfigurację 2FA', 'wp-security' ), 'secondary', 'submit', false ); ?></form>
+				<?php else : ?>
+					<p><?php esc_html_e( 'Dodaj ten klucz do aplikacji TOTP (np. Aegis, 2FAS lub Google Authenticator), a następnie potwierdź kodem:', 'wp-security' ); ?></p><p><code><?php echo esc_html( $pending ); ?></code></p>
+					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="confirm"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><?php submit_button( __( 'Potwierdź i włącz 2FA', 'wp-security' ), 'primary', 'submit', false ); ?></form>
+				<?php endif; ?>
 			<?php endif; ?>
-		<?php endif; ?>
-		</td></tr></table>
+		</div>
 		<?php
 	}
 
