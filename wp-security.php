@@ -89,6 +89,34 @@ final class WP_Security {
 	 * @param string $key Setting key.
 	 * @return bool
 	 */
+	/**
+	 * Get the effective Turnstile site key, allowing wp-config.php overrides.
+	 *
+	 * @return string
+	 */
+	private function turnstile_site_key() {
+		if ( defined( 'WP_SECURITY_TURNSTILE_SITE_KEY' ) ) {
+			return trim( (string) WP_SECURITY_TURNSTILE_SITE_KEY );
+		}
+
+		$settings = $this->settings();
+		return trim( (string) $settings['turnstile_site_key'] );
+	}
+
+	/**
+	 * Get the effective Turnstile secret, allowing wp-config.php overrides.
+	 *
+	 * @return string
+	 */
+	private function turnstile_secret_key() {
+		if ( defined( 'WP_SECURITY_TURNSTILE_SECRET_KEY' ) ) {
+			return trim( (string) WP_SECURITY_TURNSTILE_SECRET_KEY );
+		}
+
+		$settings = $this->settings();
+		return trim( (string) $settings['turnstile_secret_key'] );
+	}
+
 	private function enabled( $key ) {
 		$settings = $this->settings();
 		return ! empty( $settings[ $key ] );
@@ -212,7 +240,7 @@ final class WP_Security {
 	 * Load Cloudflare Turnstile on the native WordPress login screen.
 	 */
 	public function enqueue_turnstile_script() {
-		if ( ! $this->enabled( 'turnstile_enabled' ) || empty( $this->settings()['turnstile_site_key'] ) || empty( $this->settings()['turnstile_secret_key'] ) ) {
+		if ( ! $this->enabled( 'turnstile_enabled' ) || '' === $this->turnstile_site_key() || '' === $this->turnstile_secret_key() ) {
 			return;
 		}
 
@@ -230,12 +258,13 @@ final class WP_Security {
 	 */
 	public function render_turnstile_widget() {
 		$settings = $this->settings();
-		if ( empty( $settings['turnstile_enabled'] ) || empty( $settings['turnstile_site_key'] ) || empty( $settings['turnstile_secret_key'] ) ) {
+		$site_key = $this->turnstile_site_key();
+		if ( empty( $settings['turnstile_enabled'] ) || '' === $site_key || '' === $this->turnstile_secret_key() ) {
 			return;
 		}
 		?>
 		<div class="wp-security-turnstile" style="margin:16px 0;display:flex;justify-content:center;min-height:65px">
-			<div id="wp-security-turnstile-widget" data-sitekey="<?php echo esc_attr( $settings['turnstile_site_key'] ); ?>"></div>
+			<div id="wp-security-turnstile-widget" data-sitekey="<?php echo esc_attr( $site_key ); ?>"></div>
 		</div>
 		<script>
 		(function () {
@@ -246,6 +275,7 @@ final class WP_Security {
 					target.dataset.rendered = '1';
 					window.turnstile.render(target, {
 						sitekey: target.dataset.sitekey,
+						action: 'login',
 						theme: window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
 					});
 				} else if (attempts++ < 40) {
@@ -275,25 +305,26 @@ final class WP_Security {
 			return $user;
 		}
 
-		$settings = $this->settings();
-		$secret   = isset( $settings['turnstile_secret_key'] ) ? trim( (string) $settings['turnstile_secret_key'] ) : '';
+		$secret = $this->turnstile_secret_key();
 		if ( '' === $secret ) {
 			return new WP_Error( 'wp_security_turnstile_unconfigured', __( 'Logowanie jest tymczasowo niedostępne: CAPTCHA nie jest poprawnie skonfigurowana.', 'wp-security' ) );
 		}
 
 		$token = isset( $_POST['cf-turnstile-response'] ) ? sanitize_text_field( wp_unslash( $_POST['cf-turnstile-response'] ) ) : '';
-		if ( '' === $token ) {
+		if ( '' === $token || strlen( $token ) > 2048 ) {
 			return new WP_Error( 'wp_security_turnstile_required', __( 'Potwierdź, że nie jesteś botem, i spróbuj ponownie.', 'wp-security' ) );
 		}
 
 		$response = wp_remote_post(
 			'https://challenges.cloudflare.com/turnstile/v0/siteverify',
 			array(
-				'timeout' => 8,
-				'body'    => array(
+				'timeout'             => 8,
+				'redirection'         => 0,
+				'sslverify'           => true,
+				'limit_response_size' => 16384,
+				'body'                => array(
 					'secret'   => $secret,
 					'response' => $token,
-					'remoteip' => isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : '',
 				),
 			)
 		);
@@ -302,9 +333,21 @@ final class WP_Security {
 			return new WP_Error( 'wp_security_turnstile_unavailable', __( 'Nie udało się zweryfikować CAPTCHA. Spróbuj ponownie za chwilę.', 'wp-security' ) );
 		}
 
+		if ( 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
+			return new WP_Error( 'wp_security_turnstile_unavailable', __( 'Usługa CAPTCHA zwróciła nieprawidłową odpowiedź. Spróbuj ponownie.', 'wp-security' ) );
+		}
+
 		$result = json_decode( wp_remote_retrieve_body( $response ), true );
 		if ( ! is_array( $result ) || empty( $result['success'] ) ) {
 			return new WP_Error( 'wp_security_turnstile_failed', __( 'Weryfikacja CAPTCHA nie powiodła się. Spróbuj ponownie.', 'wp-security' ) );
+		}
+
+		$expected_host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		$verified_host = isset( $result['hostname'] ) ? strtolower( (string) $result['hostname'] ) : '';
+		$verified_action = isset( $result['action'] ) ? (string) $result['action'] : '';
+
+		if ( '' === $expected_host || ! hash_equals( $expected_host, $verified_host ) || 'login' !== $verified_action ) {
+			return new WP_Error( 'wp_security_turnstile_context_mismatch', __( 'Weryfikacja CAPTCHA nie pasuje do tej witryny lub formularza logowania.', 'wp-security' ) );
 		}
 
 		return $user;
@@ -426,7 +469,18 @@ final class WP_Security {
 						</tr>
 						<tr>
 							<th scope="row"><label for="wp-security-turnstile-secret-key"><?php esc_html_e( 'Secret key', 'wp-security' ); ?></label></th>
-							<td><input type="password" class="regular-text" id="wp-security-turnstile-secret-key" name="settings[turnstile_secret_key]" value="<?php echo esc_attr( $settings['turnstile_secret_key'] ); ?>" autocomplete="new-password"><p class="description"><?php esc_html_e( 'Klucze utworzysz bezpłatnie w panelu Cloudflare Turnstile. Secret key jest używany wyłącznie do weryfikacji po stronie serwera.', 'wp-security' ); ?></p></td>
+							<td>
+								<?php if ( defined( 'WP_SECURITY_TURNSTILE_SECRET_KEY' ) ) : ?>
+									<p><?php esc_html_e( 'Secret key jest pobierany z wp-config.php i nie jest edytowalny w panelu.', 'wp-security' ); ?></p>
+								<?php else : ?>
+									<input type="password" class="regular-text" id="wp-security-turnstile-secret-key" name="settings[turnstile_secret_key]" value="" autocomplete="new-password" placeholder="<?php echo esc_attr( $settings['turnstile_secret_key'] ? __( 'Klucz jest zapisany — wpisz nowy tylko, aby go zmienić', 'wp-security' ) : __( 'Wklej Secret key', 'wp-security' ) ); ?>">
+									<?php if ( ! empty( $settings['turnstile_secret_key'] ) ) : ?>
+										<p class="description"><?php esc_html_e( 'Klucz jest zapisany. Pozostaw pole puste, aby go zachować.', 'wp-security' ); ?></p>
+										<label><input type="checkbox" name="settings[clear_turnstile_secret]" value="1"> <?php esc_html_e( 'Usuń zapisany Secret key', 'wp-security' ); ?></label>
+									<?php endif; ?>
+								<?php endif; ?>
+								<p class="description"><?php esc_html_e( 'Secret key jest używany wyłącznie do weryfikacji po stronie serwera. Możesz też zdefiniować WP_SECURITY_TURNSTILE_SECRET_KEY w wp-config.php.', 'wp-security' ); ?></p>
+							</td>
 						</tr>
 					</table>
 				</div>
@@ -468,9 +522,20 @@ final class WP_Security {
 		$input    = isset( $_POST['settings'] ) && is_array( $_POST['settings'] ) ? wp_unslash( $_POST['settings'] ) : array();
 		$settings = array();
 
+		$current = $this->settings();
 		foreach ( $this->defaults as $key => $default ) {
-			if ( in_array( $key, array( 'turnstile_site_key', 'turnstile_secret_key' ), true ) ) {
+			if ( 'turnstile_site_key' === $key ) {
 				$settings[ $key ] = isset( $input[ $key ] ) ? sanitize_text_field( $input[ $key ] ) : '';
+			} elseif ( 'turnstile_secret_key' === $key ) {
+				if ( defined( 'WP_SECURITY_TURNSTILE_SECRET_KEY' ) ) {
+					$settings[ $key ] = isset( $current[ $key ] ) ? $current[ $key ] : '';
+				} elseif ( ! empty( $input['clear_turnstile_secret'] ) ) {
+					$settings[ $key ] = '';
+				} elseif ( isset( $input[ $key ] ) && '' !== trim( (string) $input[ $key ] ) ) {
+					$settings[ $key ] = sanitize_text_field( $input[ $key ] );
+				} else {
+					$settings[ $key ] = isset( $current[ $key ] ) ? $current[ $key ] : '';
+				}
 			} else {
 				$settings[ $key ] = isset( $input[ $key ] ) && '1' === (string) $input[ $key ] ? 1 : 0;
 			}
