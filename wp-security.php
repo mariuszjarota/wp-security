@@ -1127,7 +1127,7 @@ final class WP_Security {
 		$status_text  = $unknown ? __( 'Niepełny status', 'wp-security' ) : ( $has_issues ? __( 'Wymaga uwagi', 'wp-security' ) : __( 'Wszystko w porządku', 'wp-security' ) );
 		?>
 		<style>
-			#wp-security-dashboard-widget .inside{margin:0;padding:0}
+			#wp_security_dashboard_widget .inside{margin:0;padding:0}
 			.wp-security-dash{padding:16px}
 			.wp-security-dash-status{display:flex;align-items:center;gap:12px;padding:13px 15px;border-radius:6px;background:#edfaef;border:1px solid #b8e3c0}
 			.wp-security-dash-status.is-warning{background:#fcf8e8;border-color:#ead58a}
