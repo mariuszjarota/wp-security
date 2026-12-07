@@ -10,7 +10,30 @@ WordPress security hardening plugin maintained by Mariusz Jarota.
 - Removes the WordPress generator value.
 - Adds conservative security headers: `X-Content-Type-Options`, `Referrer-Policy`, and `X-Frame-Options`.
 - Adds Cloudflare Turnstile CAPTCHA to the native WordPress login screen, with server-side token verification.
-- Settings are available under **Settings → WP Security**.
+- Security event log for authentication, user and plugin administration events, with bounded retention.
+- Security dashboard with configuration checks and actionable warnings.
+- Manual WordPress core checksum verification and detection of executable files in uploads.
+- Optional administrator TOTP two-factor authentication with one-time recovery codes.
+- Optional, throttled email alerts for warning and critical events.
+- Settings are available under **Settings → WP Security**; the event log is under **Settings → Dziennik bezpieczeństwa**.
+
+## Security dashboard and event log
+
+The dashboard checks HTTPS detection, debug flags, file editing and modification controls, WordPress/PHP versions, pending plugin/theme updates, uploads writability, and administrator 2FA coverage. Results are advisory: proxy configuration and hosting-specific controls may require manual verification.
+
+The event log stores event type, severity, UTC timestamp, user ID, and a short generic description. It deliberately omits usernames from failed logins, IP addresses, passwords, cookies, CAPTCHA tokens, and authentication secrets. The log is bounded to 2,000 records and configurable retention (7–365 days). Events include successful/failed logins, new users, role changes, plugin activation/deactivation, security settings changes, integrity scans, and 2FA recovery/security actions.
+
+## File integrity scan
+
+Run the scan manually from the WP Security dashboard. It compares installed WordPress core files against the official checksums for the installed version and locale, then lists executable-looking files in wp-content/uploads. A mismatch or PHP-like file is an item to investigate, not proof of compromise. This is not a malware scanner, does not verify plugin/theme vendor checksums, and does not automatically delete or quarantine files. If official checksums cannot be retrieved, the scan reports an incomplete result rather than a clean bill of health.
+
+## Administrator 2FA
+
+Each administrator can enable TOTP from Users → Profile → WP Security. Add the displayed secret to an authenticator app, confirm a current six-digit code, and store the eight one-time recovery codes securely. Recovery codes are shown once and stored as password hashes. The TOTP secret is encrypted in user meta using a key derived from the WordPress auth salt; rotating WordPress salts requires re-enrollment if the authenticator code stops working. Five invalid second-factor attempts from the same IP/user pair trigger a temporary ten-minute limit. 2FA is optional and is not forcibly enabled for all administrators, avoiding an unexpected site-wide lockout. Keep a working administrator recovery path before enabling it.
+
+## Email notifications
+
+Email alerts are disabled by default. Configure a recipient and enable them in Settings → WP Security. Warning/critical events are throttled to one message per event type/severity every 15 minutes. Delivery depends on the site's WordPress mail configuration.
 
 ## Compatibility
 
