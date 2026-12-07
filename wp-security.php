@@ -7,6 +7,7 @@
  * Tested up to: 7.1.5
  * Requires PHP: 7.4
  * Author: Mariusz Jarota
+ * Author URI: https://www.mariuszjarota.pl
  * Text Domain: wp-security
  */
 
