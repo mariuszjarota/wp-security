@@ -1115,6 +1115,7 @@ final class WP_Security {
 					<button type="button" role="tab" id="wp-security-tab-access" aria-controls="wp-security-panel-access" aria-selected="false" tabindex="-1"><?php esc_html_e( 'Ochrona dostępu', 'wp-security' ); ?></button>
 					<button type="button" role="tab" id="wp-security-tab-captcha" aria-controls="wp-security-panel-captcha" aria-selected="false" tabindex="-1"><?php esc_html_e( 'CAPTCHA logowania', 'wp-security' ); ?></button>
 					<button type="button" role="tab" id="wp-security-tab-info" aria-controls="wp-security-panel-info" aria-selected="false" tabindex="-1"><?php esc_html_e( 'Ograniczanie ujawnianych informacji', 'wp-security' ); ?></button>
+					<button type="button" role="tab" id="wp-security-tab-config" aria-controls="wp-security-panel-config" aria-selected="false" tabindex="-1"><?php esc_html_e( 'Konfiguracja WordPress', 'wp-security' ); ?></button>
 				</div>
 				<script>
 				(function(){
@@ -1200,11 +1201,6 @@ final class WP_Security {
 						<th scope="row"><?php echo esc_html( $audit[0] ); ?></th>
 						<td><span class="wp-security-audit-status is-<?php echo esc_attr( $meta['level'] ); ?>"><span class="symbol" aria-hidden="true"><?php echo esc_html( $meta['symbol'] ); ?></span><?php echo esc_html( $audit[1] ); ?></span></td>
 						<td><span><?php echo esc_html( $audit[2] ); ?></span><span class="wp-security-audit-description"><?php echo esc_html( $this->audit_recommendation( $audit[0], $audit[1] ) ); ?></span>
-							<?php if ( 'WP_DEBUG_DISPLAY' === $audit[0] && 'Ostrzeżenie' === $audit[1] ) : ?>
-								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:9px"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="wp_debug_display"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Napraw automatycznie', 'wp-security' ); ?></button></form>
-							<?php elseif ( 'DISALLOW_FILE_EDIT' === $audit[0] && 'Zalecenie' === $audit[1] ) : ?>
-								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:9px"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="disallow_file_edit"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Napraw automatycznie', 'wp-security' ); ?></button></form>
-							<?php endif; ?>
 						</td>
 					</tr>
 				<?php endforeach; ?>
@@ -1221,6 +1217,38 @@ final class WP_Security {
 				<p><?php esc_html_e( 'To kontrola integralności i podejrzanych rozszerzeń, nie pełny skaner malware.', 'wp-security' ); ?></p></div>
 			<?php endif; ?>
 
+			</div>
+
+			<div id="wp-security-panel-config" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-config" hidden>
+				<h2><?php esc_html_e( 'Ustawienia konfiguracji WordPress', 'wp-security' ); ?></h2>
+				<p><?php esc_html_e( 'Tutaj znajdziesz zabezpieczenia zapisywane bezpośrednio w pliku wp-config.php. Nie są to przełączniki zapisane w bazie danych wtyczki.', 'wp-security' ); ?></p>
+				<table class="form-table" role="presentation">
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Wyświetlanie błędów PHP (WP_DEBUG_DISPLAY)', 'wp-security' ); ?></th>
+						<td>
+							<p><?php esc_html_e( 'Wyłącza wyświetlanie komunikatów PHP na stronie widocznej dla odwiedzających. Zalecane na stronie produkcyjnej.', 'wp-security' ); ?></p>
+							<p><strong><?php echo ( defined( 'WP_DEBUG_DISPLAY' ) && WP_DEBUG_DISPLAY ) ? esc_html__( 'Aktualny status: włączone', 'wp-security' ) : esc_html__( 'Aktualny status: wyłączone lub nieustawione', 'wp-security' ); ?></strong></p>
+							<?php if ( defined( 'WP_DEBUG_DISPLAY' ) && ! WP_DEBUG_DISPLAY ) : ?>
+								<span class="description"><?php esc_html_e( 'To ustawienie jest już bezpieczne.', 'wp-security' ); ?></span>
+							<?php else : ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="wp_debug_display"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Wyłącz wyświetlanie błędów', 'wp-security' ); ?></button></form>
+							<?php endif; ?>
+						</td>
+					</tr>
+					<tr>
+						<th scope="row"><?php esc_html_e( 'Edytor plików w panelu (DISALLOW_FILE_EDIT)', 'wp-security' ); ?></th>
+						<td>
+							<p><?php esc_html_e( 'Blokuje wbudowany edytor plików motywów i wtyczek w panelu WordPress. Nie blokuje aktualizacji ani instalowania wtyczek.', 'wp-security' ); ?></p>
+							<p><strong><?php echo ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) ? esc_html__( 'Aktualny status: zablokowany', 'wp-security' ) : esc_html__( 'Aktualny status: dostępny', 'wp-security' ); ?></strong></p>
+							<?php if ( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ) : ?>
+								<span class="description"><?php esc_html_e( 'To ustawienie jest już aktywne.', 'wp-security' ); ?></span>
+							<?php else : ?>
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_repair_config"><input type="hidden" name="config_setting" value="disallow_file_edit"><?php wp_nonce_field( 'wp_security_repair_config' ); ?><button type="submit" class="button button-primary"><?php esc_html_e( 'Zablokuj edytor plików', 'wp-security' ); ?></button></form>
+							<?php endif; ?>
+						</td>
+					</tr>
+				</table>
+				<p class="description"><?php esc_html_e( 'Przed zmianą wtyczka tworzy kopię zapasową wp-config.php. Jeśli plik jest niezapisywalny lub zawiera niestandardową definicję, operacja zostanie przerwana i otrzymasz instrukcję ręcznej zmiany.', 'wp-security' ); ?></p>
 			</div>
 
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
