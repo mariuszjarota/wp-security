@@ -1003,7 +1003,30 @@ final class WP_Security {
 				<?php if ( ! $pending ) : ?>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="begin"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><?php submit_button( __( 'Rozpocznij konfigurację 2FA', 'wp-security' ), 'secondary', 'submit', false ); ?></form>
 				<?php else : ?>
-					<p><?php esc_html_e( 'Dodaj ten klucz do aplikacji TOTP (np. Aegis, 2FAS lub Google Authenticator), a następnie potwierdź kodem:', 'wp-security' ); ?></p><p><code><?php echo esc_html( $pending ); ?></code></p>
+					<?php
+					$user    = get_userdata( $user_id );
+					$account = $user ? $user->user_login : (string) $user_id;
+					$issuer  = 'WP Security';
+					$label   = rawurlencode( $issuer . ':' . $account );
+					$otpauth = 'otpauth://totp/' . $label . '?secret=' . rawurlencode( $pending ) . '&issuer=' . rawurlencode( $issuer ) . '&algorithm=SHA1&digits=6&period=30';
+					?>
+					<p><?php esc_html_e( 'Zeskanuj kod QR w aplikacji uwierzytelniającej (np. Google Authenticator, Microsoft Authenticator, Aegis lub 2FAS). Klucz możesz też skopiować ręcznie.', 'wp-security' ); ?></p>
+					<div class="wp-security-totp-setup" style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;margin:16px 0;padding:18px;background:#fff;border:1px solid #dcdcde;border-radius:8px;max-width:560px">
+						<div id="wp-security-totp-qr" role="img" aria-label="<?php esc_attr_e( 'Kod QR do skonfigurowania uwierzytelniania dwuskładnikowego', 'wp-security' ); ?>" style="width:220px;height:220px;display:flex;align-items:center;justify-content:center;flex:0 0 220px"></div>
+						<div style="min-width:220px;flex:1"><strong><?php esc_html_e( 'Klucz konfiguracyjny', 'wp-security' ); ?></strong><p style="margin:8px 0"><code style="display:inline-block;overflow-wrap:anywhere;user-select:all"><?php echo esc_html( $pending ); ?></code></p><p class="description"><?php esc_html_e( 'Jeśli nie możesz zeskanować kodu, dodaj konto ręcznie, używając powyższego klucza.', 'wp-security' ); ?></p></div>
+					</div>
+					<script src="<?php echo esc_url( plugin_dir_url( __FILE__ ) . 'assets/qrcode.min.js' ); ?>"></script>
+					<script>
+					(function () {
+						var target = document.getElementById('wp-security-totp-qr');
+						var payload = <?php echo wp_json_encode( $otpauth ); ?>;
+						if (target && window.QRCode) {
+							new window.QRCode(target, { text: payload, width: 220, height: 220, colorDark: '#111827', colorLight: '#ffffff', correctLevel: window.QRCode.CorrectLevel.M });
+						} else if (target) {
+							target.textContent = <?php echo wp_json_encode( __( 'Nie udało się wygenerować kodu QR. Użyj klucza ręcznego.', 'wp-security' ) ); ?>;
+						}
+					})();
+					</script>
 					<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>"><input type="hidden" name="action" value="wp_security_2fa_setup"><input type="hidden" name="mode" value="confirm"><?php wp_nonce_field( 'wp_security_2fa_setup' ); ?><input type="text" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required><?php submit_button( __( 'Potwierdź i włącz 2FA', 'wp-security' ), 'primary', 'submit', false ); ?></form>
 				<?php endif; ?>
 			<?php endif; ?>
