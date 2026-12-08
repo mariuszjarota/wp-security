@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        wordpress: ['6.2', '7.1.5']
+        wordpress: ['7.1.5', '7.2']
     steps:
       - uses: actions/checkout@v4
       - name: Configure WordPress test environment
