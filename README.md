@@ -37,8 +37,8 @@ Email alerts are disabled by default. Configure a recipient and enable them in S
 
 ## Compatibility
 
-- WordPress 6.2+
-- Tested up to WordPress 7.1.5
+- WordPress 7.1.5+ (tested up to 7.2)
+- Tested up to WordPress 7.2
 - PHP 7.4+
 
 ## Installation and updates
