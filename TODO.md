@@ -8,7 +8,7 @@
 - [x] **4. Security dashboard** — protection/configuration overview, update status, 2FA coverage, links to the event log and manual integrity scan.
 - [x] **5. WordPress configuration audit** — HTTPS detection, debug flags, file editing/modification controls, core/PHP versions, plugin/theme update counts and uploads writability.
 - [x] **6. File integrity monitoring** — manual official WordPress core checksum comparison and executable-extension scan in uploads; reports unavailable checksums and does not claim malware detection.
-- [x] **7. Administrator two-factor authentication** — optional TOTP, encrypted secret storage, one-time hashed recovery codes, confirmation flow and per-IP/user throttling.
+- [x] **7. Administrator two-factor authentication** — optional TOTP, authenticated encryption, one-time hashed recovery codes, replay protection, confirmation flow and per-IP/user throttling.
 - [x] **8. Notifications** — optional warning/critical email alerts with per-event throttling.
 
 ## Operational notes
@@ -28,3 +28,7 @@
 - Add automated tests for positive, negative, and failure-path behavior for every feature.
 - Keep the plugin lightweight and avoid remote services unless explicitly configured.
 - Update the README and changelog/release metadata when behavior changes.
+
+- [x] **9. Safe wp-config.php repair** — no persistent plaintext backup is written to a generic temporary directory; replacement is staged beside the original and atomically renamed.
+- [x] **10. TOTP replay protection** — accepted time steps are stored per administrator and consumed under a short database mutex.
+- [ ] **11. Public release readiness** — complete historical secret scan, independent penetration test, and review of repository visibility/branch rules before switching the repository to public.
