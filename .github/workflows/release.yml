@@ -99,7 +99,7 @@ jobs:
         run: npx --yes --package=@wordpress/env wp-env stop || true
 
   release:
-    name: Build and publish versioned updater release
+    name: Build and publish public release
     if: github.event_name != 'pull_request'
     needs: [quality, php-compatibility, wordpress-compatibility]
     runs-on: ubuntu-latest
