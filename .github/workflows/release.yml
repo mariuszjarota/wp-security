@@ -37,7 +37,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -nF -e 'get_temp_dir() . \'wp-security-wp-config-' -e '@copy( $config' wp-security.php; then
+          if grep -nE 'get_temp_dir|@copy[[:space:]]*\(' wp-security.php; then
             echo "Unsafe persistent wp-config backup pattern detected." >&2
             exit 1
           fi
