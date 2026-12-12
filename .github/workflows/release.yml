@@ -18,7 +18,7 @@ jobs:
     name: PHP checks and security analysis
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Set up PHP
@@ -62,7 +62,7 @@ jobs:
       matrix:
         php: ['7.4', '8.2', '8.3']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -78,7 +78,7 @@ jobs:
       matrix:
         wordpress: ['7.1.5', '7.2']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Configure WordPress test environment
         run: |
           cat > .wp-env.json <<'JSON'
@@ -107,7 +107,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout full history
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Calculate version and prepare package
