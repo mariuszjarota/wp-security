@@ -122,7 +122,7 @@ jobs:
           test -n "$CURRENT"
           PREVIOUS_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')"
           if [[ -n "$PREVIOUS_TAG" ]]; then
-            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" "$GITHUB_SHA" -- '*.php' 'assets/**' 'languages/**' 'README.md' 'LICENSE' 'SECURITY.md' 'CONTRIBUTING.md' 'tests/**')"
+            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" "$GITHUB_SHA" -- '*.php' 'assets/**' 'languages/**' 'README.md' 'LICENSE' 'SECURITY.md' 'CONTRIBUTING.md' 'TODO.md' 'tests/**')"
             if [[ -z "$CHANGES" ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
@@ -153,7 +153,7 @@ jobs:
           '
           test "$(grep -c "^ \\* Version: $VERSION$" wp-security.php)" -eq 1
           mkdir -p dist/wp-security
-          rsync -a ./ dist/wp-security/ --exclude '.git' --exclude '.github' --exclude 'dist' --exclude 'tests' --exclude 'node_modules' --exclude 'vendor' --exclude '.env*' --exclude '.wp-env*' --exclude '*.log' --exclude '*.sql' --exclude '*.pem' --exclude '*.key'
+          rsync -a ./ dist/wp-security/ --exclude '.git' --exclude '.github' --exclude 'dist' --exclude 'tests' --exclude 'TODO.md' --exclude 'node_modules' --exclude 'vendor' --exclude '.env*' --exclude '.wp-env*' --exclude '*.log' --exclude '*.sql' --exclude '*.pem' --exclude '*.key'
           cd dist
           zip -qr wp-security.zip wp-security
           unzip -t wp-security.zip
