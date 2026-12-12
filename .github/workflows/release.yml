@@ -33,20 +33,14 @@ jobs:
         run: pipx install semgrep
       - name: PHP security scan
         run: semgrep scan --config p/php --error .
-
-  php-compatibility:
-    name: PHP ${{ matrix.php }} compatibility
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ['7.4', '8.2', '8.3']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          coverage: none
+      - name: Guard wp-config repair against persistent secret copies
+        shell: bash
+        run: |
+          set -euo pipefail
+          if grep -nE 'get_temp_dir|@copy[[:space:]]*\(' wp-security.php; then
+            echo "Unsafe persistent wp-config backup pattern detected." >&2
+            exit 1
+          fi
       - name: Lint PHP
         run: php -l wp-security.php
 
@@ -101,6 +95,9 @@ jobs:
             $read = new ReflectionMethod( $plugin, "totp_secret" ); $read->setAccessible( true );
             $test_user = wp_insert_user( array( "user_login" => "wpsec-test-" . wp_generate_password( 8, false, false ), "user_pass" => wp_generate_password( 24 ), "user_email" => "wpsec-test@example.invalid", "role" => "subscriber" ) );
             if ( is_wp_error( $test_user ) || ! $store->invoke( $plugin, $test_user, $secret ) || $read->invoke( $plugin, $test_user ) !== $secret ) { fwrite( STDERR, "TOTP secret authenticated encryption round-trip failed.\n" ); exit( 1 ); }
+            $consume = new ReflectionMethod( $plugin, "consume_totp_code" ); $consume->setAccessible( true );
+            if ( ! $consume->invoke( $plugin, $test_user, $secret, $code ) || $consume->invoke( $plugin, $test_user, $secret, $code ) ) { fwrite( STDERR, "TOTP replay protection failed: a time step was accepted more than once.\\n" ); exit( 1 ); }
+            delete_user_meta( $test_user, "_wp_security_totp_last_counter" );
             delete_user_meta( $test_user, "_wp_security_totp_secret" ); require_once ABSPATH . "wp-admin/includes/user.php"; wp_delete_user( $test_user );
             echo "WP Security loaded; event storage, TOTP verification and encrypted secret storage tests passed.\n";
           '

@@ -1,0 +1,26 @@
+# Local WordPress test environments
+.wp-env.json
+.wp-env.override.json
+node_modules/
+vendor/
+.phpunit.cache/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+wp-config.php
+*.pem
+*.key
+*.p12
+*.pfx
+*.sql
+*.sqlite
+*.log
+
+# Build output
+dist/
+build/
+*.zip
+.DS_Store
+Thumbs.db

@@ -881,25 +881,33 @@ final class WP_Security {
 			$this->redirect_config_repair( 'success', 'Ustawienie jest już wyłączone. Plik wp-config.php nie wymagał zmian.' );
 		}
 
-		$backup = get_temp_dir() . 'wp-security-wp-config-' . hash( 'sha256', $config ) . '-' . gmdate( 'Ymd-His' ) . '.bak';
-		if ( ! @copy( $config, $backup ) ) {
-			$this->redirect_config_repair( 'error', 'Nie udało się utworzyć kopii zapasowej. Oryginalny plik nie został zmieniony.' );
-		}
-		$temp        = dirname( $config ) . '/.wp-security-config-' . wp_generate_password( 12, false, false ) . '.tmp';
+		/*
+		 * Do not leave a plaintext copy of wp-config.php in a generic temporary
+		 * directory. Stage the replacement beside the original for an atomic
+		 * same-filesystem rename; the original remains untouched on write failure.
+		 */
+		$temp        = dirname( $config ) . '/.wp-security-config-' . wp_generate_password( 24, false, false ) . '.tmp';
 		$permissions = @fileperms( $config );
-		if ( false === @file_put_contents( $temp, $contents, LOCK_EX ) ) {
-			@unlink( $backup );
-			$this->redirect_config_repair( 'error', 'Nie udało się zapisać pliku tymczasowego. Oryginalny plik nie został zmieniony.' );
+		$handle      = @fopen( $temp, 'x' );
+		if ( false === $handle ) {
+			$this->redirect_config_repair( 'error', 'Nie udało się bezpiecznie utworzyć pliku tymczasowego. Oryginalny plik nie został zmieniony.' );
 		}
-		if ( false !== $permissions ) {
-			@chmod( $temp, $permissions & 0777 );
+		@chmod( $temp, 0600 );
+		$written = fwrite( $handle, $contents );
+		$flushed = fflush( $handle );
+		fclose( $handle );
+		if ( false === $written || strlen( $contents ) !== $written || ! $flushed ) {
+			@unlink( $temp );
+			$this->redirect_config_repair( 'error', 'Nie udało się w całości zapisać pliku tymczasowego. Oryginalny plik nie został zmieniony.' );
+		}
+		if ( false !== $permissions && ! @chmod( $temp, $permissions & 0777 ) ) {
+			@unlink( $temp );
+			$this->redirect_config_repair( 'error', 'Nie udało się zachować uprawnień pliku wp-config.php. Oryginalny plik nie został zmieniony.' );
 		}
 		if ( ! @rename( $temp, $config ) ) {
 			@unlink( $temp );
-			@unlink( $backup );
 			$this->redirect_config_repair( 'error', 'Nie udało się podmienić wp-config.php. Oryginalny plik pozostał bez zmian.' );
 		}
-
 		$this->log_event( 'config_security_toggled', 'info', 'Zmieniono ' . $constant . ' na ' . $value . '.', get_current_user_id() );
 		$this->redirect_config_repair( 'success', 'Zmieniono ' . $constant . '. Zmiana będzie aktywna po kolejnym żądaniu WordPressa.' );
 	}
@@ -1068,20 +1076,46 @@ final class WP_Security {
 		return $out;
 	}
 
-	private function verify_totp_code( $secret, $code ) {
-		$code = preg_replace( '/\D/', '', (string) $code );
-		if ( strlen( $code ) !== 6 ) { return false; }
+	/** Return the matching TOTP time counter, or false for an invalid code. */
+	private function matching_totp_counter( $secret, $code ) {
+		$code = preg_replace( '/\\D/', '', (string) $code );
+		if ( 6 !== strlen( $code ) ) { return false; }
 		$key = $this->base32_decode_secret( $secret );
 		if ( '' === $key ) { return false; }
 		$counter = (int) floor( time() / 30 );
 		for ( $offset = -1; $offset <= 1; $offset++ ) {
-			$binary = pack( 'N*', 0 ) . pack( 'N*', $counter + $offset );
+			$candidate = $counter + $offset;
+			if ( $candidate < 0 ) { continue; }
+			$binary = pack( 'N*', 0 ) . pack( 'N*', $candidate );
 			$hash = hash_hmac( 'sha1', $binary, $key, true );
 			$index = ord( $hash[19] ) & 0x0F;
 			$value = ( ( ord( $hash[$index] ) & 0x7F ) << 24 ) | ( ( ord( $hash[$index + 1] ) & 0xFF ) << 16 ) | ( ( ord( $hash[$index + 2] ) & 0xFF ) << 8 ) | ( ord( $hash[$index + 3] ) & 0xFF );
-			if ( hash_equals( str_pad( (string) ( $value % 1000000 ), 6, '0', STR_PAD_LEFT ), $code ) ) { return true; }
+			if ( hash_equals( str_pad( (string) ( $value % 1000000 ), 6, '0', STR_PAD_LEFT ), $code ) ) { return $candidate; }
 		}
 		return false;
+	}
+
+	private function verify_totp_code( $secret, $code ) {
+		return false !== $this->matching_totp_counter( $secret, $code );
+	}
+
+	/** Consume a TOTP time step exactly once per administrator account. */
+	private function consume_totp_code( $user_id, $secret, $code ) {
+		$counter = $this->matching_totp_counter( $secret, $code );
+		if ( false === $counter ) { return false; }
+		$user_id = absint( $user_id );
+		$lock_key = 'wp_security_totp_lock_' . $user_id;
+		$lock_time = get_option( $lock_key, false );
+		if ( false !== $lock_time && ( time() - (int) $lock_time ) > 30 ) { delete_option( $lock_key ); }
+		if ( ! add_option( $lock_key, time(), '', 'no' ) ) { return false; }
+		try {
+			$last_counter = get_user_meta( $user_id, '_wp_security_totp_last_counter', true );
+			if ( '' !== $last_counter && (int) $last_counter >= $counter ) { return false; }
+			update_user_meta( $user_id, '_wp_security_totp_last_counter', $counter );
+			return true;
+		} finally {
+			delete_option( $lock_key );
+		}
 	}
 
 	public function render_2fa_profile() {
@@ -1186,7 +1220,7 @@ final class WP_Security {
 		}
 		$code = isset( $_POST['wp_security_totp'] ) ? sanitize_text_field( wp_unslash( $_POST['wp_security_totp'] ) ) : '';
 		$secret = $this->totp_secret( $user->ID );
-		if ( $secret && $this->verify_totp_code( $secret, $code ) ) {
+		if ( $secret && $this->consume_totp_code( $user->ID, $secret, $code ) ) {
 			delete_transient( $attempt_key );
 			delete_transient( $attempt_key . '_blocked' );
 			return $user;
@@ -1541,7 +1575,7 @@ final class WP_Security {
 
 			<div id="wp-security-panel-config" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-config" hidden>
 				<h2><?php esc_html_e( 'Ustawienia konfiguracji WordPress', 'wp-security' ); ?></h2>
-				<p><?php esc_html_e( 'Przełączniki zmieniają odpowiednie stałe bezpośrednio w pliku wp-config.php. Każda zmiana tworzy kopię zapasową pliku.', 'wp-security' ); ?></p>
+				<p><?php esc_html_e( 'Przełączniki zmieniają odpowiednie stałe bezpośrednio w pliku wp-config.php. Zapis odbywa się przez bezpieczny plik tymczasowy i atomową podmianę; wtyczka nie pozostawia kopii zawierających sekrety.', 'wp-security' ); ?></p>
 				<style>
 					.wp-security-config-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:20px 0;border-bottom:1px solid #dcdcde}
 					.wp-security-config-row:last-child{border-bottom:0}
@@ -1572,7 +1606,7 @@ final class WP_Security {
 						<label class="wp-security-toggle"><span class="screen-reader-text"><?php esc_html_e( 'Zablokuj lub udostępnij edytor plików', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ); ?> onchange="this.form.submit()"><span class="wp-security-toggle-track" aria-hidden="true"></span></label>
 					</form>
 				</div>
-				<p class="description" style="margin-top:16px"><?php esc_html_e( 'Jeśli wp-config.php jest niezapisywalny, zawiera kilka definicji lub niestandardową wartość, zmiana zostanie przerwana. Kopie zapasowe są zapisywane w katalogu tymczasowym serwera.', 'wp-security' ); ?></p>
+				<p class="description" style="margin-top:16px"><?php esc_html_e( 'Jeśli wp-config.php jest niezapisywalny, zawiera kilka definicji lub niestandardową wartość, zmiana zostanie przerwana. Przy błędzie oryginalny plik pozostaje bez zmian; trwała kopia z danymi dostępowymi nie jest tworzona.', 'wp-security' ); ?></p>
 			</div><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="wp_security_save">
 				<?php wp_nonce_field( 'wp_security_save' ); ?>
