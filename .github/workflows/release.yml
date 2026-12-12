@@ -99,7 +99,7 @@ jobs:
         run: npx --yes --package=@wordpress/env wp-env stop || true
 
   release:
-    name: Build and publish private updater release
+    name: Build and publish versioned updater release
     if: github.event_name != 'pull_request'
     needs: [quality, php-compatibility, wordpress-compatibility]
     runs-on: ubuntu-latest
@@ -110,7 +110,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Calculate version and build package
+      - name: Calculate version and prepare package
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -122,15 +122,15 @@ jobs:
           test -n "$CURRENT"
           PREVIOUS_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')"
           if [[ -n "$PREVIOUS_TAG" ]]; then
-            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" HEAD -- '*.php' 'assets/**' 'languages/**' 'README.md' 'LICENSE' 'SECURITY.md' 'CONTRIBUTING.md')"
+            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" "$GITHUB_SHA" -- '*.php' 'assets/**' 'languages/**' 'README.md' 'LICENSE' 'SECURITY.md' 'CONTRIBUTING.md' 'tests/**')"
             if [[ -z "$CHANGES" ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
-            RANGE="$PREVIOUS_TAG..HEAD"
+            RANGE="$PREVIOUS_TAG..$GITHUB_SHA"
             BASE="${PREVIOUS_TAG#v}"
           else
-            RANGE="HEAD"
+            RANGE="$GITHUB_SHA"
             BASE="$CURRENT"
           fi
           IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
@@ -148,28 +148,24 @@ jobs:
             $p = "wp-security.php"; $s = file_get_contents($p); $v = getenv("VERSION");
             $s = preg_replace_callback("/^( \* Version: )[0-9]+\\.[0-9]+\\.[0-9]+.*$/m", function ($m) use ($v) { return $m[1] . $v; }, $s, 1, $h);
             $s = preg_replace("/(const VERSION\\s*=\\s*)[\\x27\\x22][^\\x27\\x22]+[\\x27\\x22]/", "$1".var_export($v, true), $s, 1, $c);
-            if ($h !== 1 || $c !== 1) { fwrite(STDERR, "Could not update plugin version header and constant\\n"); exit(1); }
+            if ($h !== 1 || $c !== 1) { fwrite(STDERR, "Could not update plugin version header and constant\n"); exit(1); }
             file_put_contents($p, $s);
           '
+          test "$(grep -c "^ \\* Version: $VERSION$" wp-security.php)" -eq 1
+          mkdir -p dist/wp-security
+          rsync -a ./ dist/wp-security/ --exclude '.git' --exclude '.github' --exclude 'dist' --exclude 'tests' --exclude 'node_modules' --exclude 'vendor' --exclude '.env*' --exclude '.wp-env*' --exclude '*.log' --exclude '*.sql' --exclude '*.pem' --exclude '*.key'
+          cd dist
+          zip -qr wp-security.zip wp-security
+          unzip -t wp-security.zip
+          unzip -p wp-security.zip wp-security/wp-security.php | grep -q "Version: $VERSION"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
-      - name: Commit version and create tag
+      - name: Publish release without pushing to protected main
         if: steps.version.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add wp-security.php
-          git commit -m "chore: release v$VERSION" || true
-          git push origin HEAD:${GITHUB_REF_NAME}
-          git tag "v$VERSION"
-          git push origin "v$VERSION"
-          mkdir -p "dist/wp-security"
-          rsync -a ./ "dist/wp-security/" --exclude '.git' --exclude '.github' --exclude 'dist' --exclude 'tests' --exclude 'node_modules' --exclude 'vendor' --exclude '.env*' --exclude '.wp-env*' --exclude '*.log' --exclude '*.sql' --exclude '*.pem' --exclude '*.key'
-          cd dist
-          zip -qr wp-security.zip wp-security
-          unzip -t wp-security.zip
-          gh release create "v$VERSION" wp-security.zip --repo "$GITHUB_REPOSITORY" --title "WP Security v$VERSION" --notes "Automated release of WP Security v$VERSION."
+          TAG="v$VERSION"
+          gh release create "$TAG" dist/wp-security.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WP Security $TAG" --notes "Automated release of WP Security $TAG."
