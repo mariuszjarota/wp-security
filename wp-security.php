@@ -8,6 +8,8 @@
  * Requires PHP: 7.4
  * Author: Mariusz Jarota
  * Author URI: https://www.mariuszjarota.pl
+ * License: GPL-2.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: wp-security
  */
 
