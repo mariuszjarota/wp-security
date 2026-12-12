@@ -1575,7 +1575,7 @@ final class WP_Security {
 
 			<div id="wp-security-panel-config" class="card wp-security-tab-panel" role="tabpanel" aria-labelledby="wp-security-tab-config" hidden>
 				<h2><?php esc_html_e( 'Ustawienia konfiguracji WordPress', 'wp-security' ); ?></h2>
-				<p><?php esc_html_e( 'Przełączniki zmieniają odpowiednie stałe bezpośrednio w pliku wp-config.php. Każda zmiana tworzy kopię zapasową pliku.', 'wp-security' ); ?></p>
+				<p><?php esc_html_e( 'Przełączniki zmieniają odpowiednie stałe bezpośrednio w pliku wp-config.php. Zapis odbywa się przez bezpieczny plik tymczasowy i atomową podmianę; wtyczka nie pozostawia kopii zawierających sekrety.', 'wp-security' ); ?></p>
 				<style>
 					.wp-security-config-row{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:20px 0;border-bottom:1px solid #dcdcde}
 					.wp-security-config-row:last-child{border-bottom:0}
@@ -1606,7 +1606,7 @@ final class WP_Security {
 						<label class="wp-security-toggle"><span class="screen-reader-text"><?php esc_html_e( 'Zablokuj lub udostępnij edytor plików', 'wp-security' ); ?></span><input type="checkbox" name="config_enabled" value="1" <?php checked( defined( 'DISALLOW_FILE_EDIT' ) && DISALLOW_FILE_EDIT ); ?> onchange="this.form.submit()"><span class="wp-security-toggle-track" aria-hidden="true"></span></label>
 					</form>
 				</div>
-				<p class="description" style="margin-top:16px"><?php esc_html_e( 'Jeśli wp-config.php jest niezapisywalny, zawiera kilka definicji lub niestandardową wartość, zmiana zostanie przerwana. Kopie zapasowe są zapisywane w katalogu tymczasowym serwera.', 'wp-security' ); ?></p>
+				<p class="description" style="margin-top:16px"><?php esc_html_e( 'Jeśli wp-config.php jest niezapisywalny, zawiera kilka definicji lub niestandardową wartość, zmiana zostanie przerwana. Przy błędzie oryginalny plik pozostaje bez zmian; trwała kopia z danymi dostępowymi nie jest tworzona.', 'wp-security' ); ?></p>
 			</div><form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="wp_security_save">
 				<?php wp_nonce_field( 'wp_security_save' ); ?>
