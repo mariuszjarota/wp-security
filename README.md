@@ -1835,3 +1835,8 @@ Please do not report exploitable vulnerabilities in public issues. Follow [SECUR
 ## License
 
 WP Security is distributed under the GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE). Third-party components retain their own licenses; see the notices in assets/.
+
+
+## Recent security hardening
+
+The 1.5.11 maintenance release hardens wp-config.php repair by avoiding persistent plaintext backups and prevents reuse of an already accepted TOTP time step. See the repository release notes and SECURITY.md for reporting guidance.
