@@ -76,7 +76,7 @@ Please do not report exploitable vulnerabilities in public issues. Follow [SECUR
 
 ## License
 
-WP Security is distributed under the GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE). Third-party components retain their own licenses; see the notices in assets/.
+WP Security is distributed under the GNU General Public License, version 2 or (at your option) any later version. See [LICENSE](LICENSE). The complete GPL-2.0-or-later license text is included in LICENSE. Third-party components retain their own licenses; see the notices in assets/.
 
 ## Recent security hardening
 

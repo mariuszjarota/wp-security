@@ -145,7 +145,7 @@ jobs:
           test -n "$CURRENT"
           PREVIOUS_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')"
           if [[ -n "$PREVIOUS_TAG" ]]; then
-            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" HEAD -- '*.php' 'assets/**' 'languages/**' 'README.md')"
+            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" HEAD -- '*.php' 'assets/**' 'languages/**' 'README.md' 'LICENSE' 'SECURITY.md' 'CONTRIBUTING.md')"
             if [[ -z "$CHANGES" ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
               exit 0
