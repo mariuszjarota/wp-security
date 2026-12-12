@@ -530,7 +530,7 @@ final class WP_Security {
 	 * @return WP_User|WP_Error|null
 	 */
 	public function check_login_rate_limit( $user, $username, $password ) {
-		if ( ! $this->enabled( 'brute_force_enabled' ) || ( defined( 'WP_SECURITY_DISABLE_BRUTE_FORCE' ) && WP_SECURITY_DISABLE_BRUTE_FORCE ) || is_wp_error( $user ) ) {
+		if ( ! $this->enabled( 'brute_force_enabled' ) || ( defined( 'WP_SECURITY_DISABLE_BRUTE_FORCE' ) && WP_SECURITY_DISABLE_BRUTE_FORCE ) || ! isset( $_POST['log'], $_POST['pwd'], $_SERVER['REQUEST_METHOD'] ) || 'POST' !== strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) ) {
 			return $user;
 		}
 
