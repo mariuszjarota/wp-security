@@ -113,6 +113,13 @@ jobs:
             if ( is_wp_error( $test_user ) || ! $store->invoke( $plugin, $test_user, $secret ) || $read->invoke( $plugin, $test_user ) !== $secret ) { fwrite( STDERR, "TOTP secret authenticated encryption round-trip failed.\n" ); exit( 1 ); }
             $consume = new ReflectionMethod( $plugin, "consume_totp_code" ); $consume->setAccessible( true );
             if ( ! $consume->invoke( $plugin, $test_user, $secret, $code ) || $consume->invoke( $plugin, $test_user, $secret, $code ) ) { fwrite( STDERR, "TOTP replay protection failed: a time step was accepted more than once.\\n" ); exit( 1 ); }
+            $saved_settings = get_option( WP_Security::OPTION, array() ); $test_settings = is_array( $saved_settings ) ? $saved_settings : array(); $test_settings['brute_force_enabled'] = 1; update_option( WP_Security::OPTION, $test_settings );
+            $_SERVER['REQUEST_METHOD'] = 'POST'; $_SERVER['REMOTE_ADDR'] = '203.0.113.42'; $_POST['log'] = 'wpsec-test'; $_POST['pwd'] = 'invalid';
+            $blocked_key = 'wpsec_login_' . hash_hmac( 'sha256', '203.0.113.42', wp_salt( 'auth' ) ) . '_blocked'; set_transient( $blocked_key, 1, 60 );
+            $rate = new ReflectionMethod( $plugin, "check_login_rate_limit" ); $rate->setAccessible( true );
+            $blocked = $rate->invoke( $plugin, new WP_Error( 'invalid_username', 'Invalid credentials' ), 'wpsec-test', 'invalid' );
+            if ( ! is_wp_error( $blocked ) || 'wp_security_login_rate_limited' !== $blocked->get_error_code() ) { fwrite( STDERR, "Brute-force lockout did not block a failed-password login.\\n" ); exit( 1 ); }
+            delete_transient( $blocked_key ); update_option( WP_Security::OPTION, $saved_settings ); unset( $_POST['log'], $_POST['pwd'] ); unset( $_SERVER['REMOTE_ADDR'], $_SERVER['REQUEST_METHOD'] );
             delete_user_meta( $test_user, "_wp_security_totp_last_counter" );
             delete_user_meta( $test_user, "_wp_security_totp_secret" ); require_once ABSPATH . "wp-admin/includes/user.php"; wp_delete_user( $test_user );
             echo "WP Security loaded; event storage, TOTP verification and encrypted secret storage tests passed.\n";
