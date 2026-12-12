@@ -10,7 +10,7 @@
 [![CI](https://github.com/mariuszjarota/wp-security/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/mariuszjarota/wp-security/actions/workflows/release.yml)
 [![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 
-[Download](https://github.com/mariuszjarota/wp-security/releases/latest) · [Documentation](#documentation) · [Report a bug](https://github.com/mariuszjarota/wp-security/issues) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+[Download](https://github.com/mariuszjarota/wp-security/releases/latest) · [Configuration](#configuration) · [Report a bug](https://github.com/mariuszjarota/wp-security/issues) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -29,10 +29,6 @@ WP Security adds configurable security controls to WordPress without replacing t
 - **File integrity checks** – manually compare WordPress core files with official checksums and identify executable-looking files in uploads.
 - **Email alerts** – optional, throttled notifications for warning and critical events.
 - **Safer configuration repair** – guarded `wp-config.php` repair with temporary-file handling and no persistent plaintext backup copy.
-
-## Screenshots
-
-Screenshots will be added here as the dashboard UI is documented.
 
 ## Requirements
 
