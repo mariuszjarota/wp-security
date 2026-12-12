@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WP Security
  * Description: Praktyczne zabezpieczenia WordPressa: blokowanie XML-RPC, pingbacków i publicznego wyliczania użytkowników.
- * Version: 1.5.10
+ * Version: 1.5.11
  * Requires at least: 7.1.5
  * Tested up to: 7.2
  * Requires PHP: 7.4
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class WP_Security {
-	const VERSION = '1.5.10';
+	const VERSION = '1.5.11';
 	const OPTION  = 'wp_security_settings';
 
 	/**
