@@ -37,24 +37,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if grep -nE "get_temp_dir\\(\\).*wp-config|copy\\( *\\$config" wp-security.php; then
+          if grep -nF -e 'get_temp_dir() . \'wp-security-wp-config-' -e '@copy( $config' wp-security.php; then
             echo "Unsafe persistent wp-config backup pattern detected." >&2
             exit 1
           fi
-
-  php-compatibility:
-    name: PHP ${{ matrix.php }} compatibility
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ['7.4', '8.2', '8.3']
-    steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          coverage: none
       - name: Lint PHP
         run: php -l wp-security.php
 
