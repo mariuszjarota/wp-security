@@ -127,8 +127,8 @@ jobs:
               while IFS= read -r path; do
                 [[ -z "$path" ]] && continue
                 if [[ "$path" == "wp-security.php" ]]; then
-                  CODE_DIFF="$(git diff --unified=0 "$PREVIOUS_TAG" "$GITHUB_SHA" -- wp-security.php | grep -E '^[+-]' | grep -vE '^(---|\\+\\+\\+)' | grep -vE '^[+-][[:space:]]*(\\* Version:|const VERSION[[:space:]]*=)' || true)"
-                  [[ -n "$CODE_DIFF" ]] && printf '%s\\n' "$path"
+                  CODE_DIFF="$(git diff --unified=0 "$PREVIOUS_TAG" "$GITHUB_SHA" -- wp-security.php | grep -E '^[+-]' | grep -vE '^(---|\+\+\+)' | grep -vE '^[+-][[:space:]]*(\* Version:|const VERSION[[:space:]]*=)' || true)"
+                  [[ -n "$CODE_DIFF" ]] && printf '%s\n' "$path"
                 else
                   printf '%s\\n' "$path"
                 fi
