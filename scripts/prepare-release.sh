@@ -44,7 +44,7 @@ wp_security_next_version() {
   local messages="$2"
   local major minor patch
 
-  wp_security_validate_version "$base"
+  wp_security_validate_version "$base" || return 1
   IFS='.' read -r major minor patch <<< "$base"
 
   if grep -Eiq 'BREAKING CHANGE:|^[a-zA-Z]+(\([^)]*\))?!:|\[major\]' <<< "$messages"; then
@@ -132,7 +132,7 @@ wp_security_verify_version_file() {
 }
 
 wp_security_prepare_release() {
-  local current previous_tag changes base range messages version
+  local current previous_tag changes base range messages version existing_assets existing_release
   local archive_listing
 
   : "${GITHUB_SHA:?GITHUB_SHA is required}"
@@ -156,29 +156,40 @@ wp_security_prepare_release() {
   wp_security_validate_version "$current"
 
   previous_tag="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')"
+  existing_release=false
   if [[ -n "$previous_tag" ]]; then
     git rev-parse --verify "${previous_tag}^{commit}" >/dev/null || {
       printf 'Latest published release tag does not resolve to a commit: %s\n' "$previous_tag" >&2
       return 1
     }
 
+    base="${previous_tag#v}"
+    wp_security_validate_version "$base"
     changes="$(wp_security_meaningful_changes "$previous_tag" "$GITHUB_SHA")"
     if [[ -z "$changes" ]]; then
-      echo "No meaningful plugin changes since $previous_tag; skipping release."
-      echo "skip=true" >> "$GITHUB_OUTPUT"
-      return 0
-    fi
+      existing_assets="$(gh release view "$previous_tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')"
+      if grep -Fxq 'wp-security.zip' <<< "$existing_assets"; then
+        echo "No meaningful plugin changes since $previous_tag and the release asset is present; skipping release."
+        echo "skip=true" >> "$GITHUB_OUTPUT"
+        return 0
+      fi
 
-    range="$previous_tag..$GITHUB_SHA"
-    base="${previous_tag#v}"
+      echo "Release $previous_tag exists without wp-security.zip; rebuilding the same version to repair the incomplete release."
+      version="$base"
+      existing_release=true
+    else
+      range="$previous_tag..$GITHUB_SHA"
+      messages="$(git log --format=%B "$range")"
+      version="$(wp_security_next_version "$base" "$messages")"
+    fi
   else
     range="$GITHUB_SHA"
     base="$current"
+    wp_security_validate_version "$base"
+    messages="$(git log --format=%B "$range")"
+    version="$(wp_security_next_version "$base" "$messages")"
   fi
 
-  wp_security_validate_version "$base"
-  messages="$(git log --format=%B "$range")"
-  version="$(wp_security_next_version "$base" "$messages")"
   wp_security_update_version wp-security.php "$version"
   wp_security_verify_version_file wp-security.php "$version"
 
@@ -221,6 +232,7 @@ wp_security_prepare_release() {
   unzip -p dist/wp-security.zip wp-security/wp-security.php | grep -Fq "Version: $version"
   echo "Prepared WP Security release v$version from $GITHUB_SHA."
   echo "version=$version" >> "$GITHUB_OUTPUT"
+  echo "existing_release=$existing_release" >> "$GITHUB_OUTPUT"
   echo "skip=false" >> "$GITHUB_OUTPUT"
 }
 
