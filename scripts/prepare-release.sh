@@ -162,6 +162,10 @@ wp_security_prepare_release() {
       printf 'Latest published release tag does not resolve to a commit: %s\n' "$previous_tag" >&2
       return 1
     }
+    if ! git merge-base --is-ancestor "$previous_tag" "$GITHUB_SHA"; then
+      printf 'Refusing to release stale commit %s: latest published tag %s is not its ancestor.\n' "$GITHUB_SHA" "$previous_tag" >&2
+      return 1
+    fi
 
     base="${previous_tag#v}"
     wp_security_validate_version "$base"
