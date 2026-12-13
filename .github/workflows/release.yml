@@ -127,4 +127,8 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
           TAG="v$VERSION"
-          gh release create "$TAG" dist/wp-security.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WP Security $TAG" --notes "Automated release of WP Security $TAG."
+          if [[ "${{ steps.version.outputs.existing_release }}" == "true" ]]; then
+            gh release upload "$TAG" dist/wp-security.zip --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" dist/wp-security.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "WP Security $TAG" --notes "Automated release of WP Security $TAG."
+          fi
