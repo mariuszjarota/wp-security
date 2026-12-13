@@ -205,6 +205,7 @@ wp_security_prepare_release() {
     --exclude '.github' \
     --exclude 'dist' \
     --exclude 'tests' \
+    --exclude 'scripts' \
     --exclude 'TODO.md' \
     --exclude 'node_modules' \
     --exclude 'vendor' \
