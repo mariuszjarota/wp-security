@@ -53,6 +53,9 @@ jobs:
           fi
       - name: Lint PHP
         run: php -l wp-security.php
+      - name: Test release preparation logic
+        shell: bash
+        run: bash tests/release.sh
 
   php-compatibility:
     name: PHP ${{ matrix.php }} compatibility
@@ -115,62 +118,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: |
-          set -euo pipefail
-          git fetch --force --tags origin
-          CURRENT="$(sed -n 's/^ \* Version: \([0-9][0-9A-Za-z.+-]*\).*$/\1/p' wp-security.php | head -n 1)"
-          test -n "$CURRENT"
-          PREVIOUS_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // ""')"
-          if [[ -n "$PREVIOUS_TAG" ]]; then
-            CHANGES="$(git diff --name-only "$PREVIOUS_TAG" "$GITHUB_SHA" -- '*.php' 'assets/**' 'languages/**' 'README.md' 'LICENSE' 'SECURITY.md' 'CONTRIBUTING.md' 'TODO.md' 'tests/**')"
-            MEANINGFUL_CHANGES="$(
-              while IFS= read -r path; do
-                [[ -z "$path" ]] && continue
-                if [[ "$path" == "wp-security.php" ]]; then
-                  CODE_DIFF="$(git diff --unified=0 "$PREVIOUS_TAG" "$GITHUB_SHA" -- wp-security.php | grep -E '^[+-]' | grep -vE '^(---|\+\+\+)' | grep -vE '^[+-][[:space:]]*(\* Version:|const VERSION[[:space:]]*=)' || true)"
-                  [[ -n "$CODE_DIFF" ]] && printf '%s\n' "$path"
-                else
-                  printf '%s\\n' "$path"
-                fi
-              done <<< "$CHANGES"
-            )"
-            if [[ -z "$MEANINGFUL_CHANGES" ]]; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            RANGE="$PREVIOUS_TAG..$GITHUB_SHA"
-            BASE="${PREVIOUS_TAG#v}"
-          else
-            RANGE="$GITHUB_SHA"
-            BASE="$CURRENT"
-          fi
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
-          MAJOR="${MAJOR:-0}"; MINOR="${MINOR:-0}"; PATCH="${PATCH:-0}"
-          MESSAGES="$(git log --format=%B "$RANGE" 2>/dev/null || true)"
-          if grep -Eiq 'BREAKING CHANGE:|^[a-zA-Z]+(\([^)]*\))?!:|\[major\]' <<< "$MESSAGES"; then
-            MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
-          elif grep -Eiq '^(feat|feature)(\([^)]*\))?:|\[minor\]' <<< "$MESSAGES"; then
-            MINOR=$((MINOR + 1)); PATCH=0
-          else
-            PATCH=$((PATCH + 1))
-          fi
-          VERSION="$MAJOR.$MINOR.$PATCH"
-          VERSION="$VERSION" php -r '
-            $p = "wp-security.php"; $s = file_get_contents($p); $v = getenv("VERSION");
-            $s = preg_replace_callback("/^( \* Version: )[0-9]+\\.[0-9]+\\.[0-9]+.*$/m", function ($m) use ($v) { return $m[1] . $v; }, $s, 1, $h);
-            $s = preg_replace("/(const VERSION\\s*=\\s*)[\\x27\\x22][^\\x27\\x22]+[\\x27\\x22]/", "$1".var_export($v, true), $s, 1, $c);
-            if ($h !== 1 || $c !== 1) { fwrite(STDERR, "Could not update plugin version header and constant\n"); exit(1); }
-            file_put_contents($p, $s);
-          '
-          test "$(grep -c "^ \\* Version: $VERSION$" wp-security.php)" -eq 1
-          mkdir -p dist/wp-security
-          rsync -a ./ dist/wp-security/ --exclude '.git' --exclude '.github' --exclude 'dist' --exclude 'tests' --exclude 'TODO.md' --exclude 'node_modules' --exclude 'vendor' --exclude '.env*' --exclude '.wp-env*' --exclude '*.log' --exclude '*.sql' --exclude '*.pem' --exclude '*.key'
-          cd dist
-          zip -qr wp-security.zip wp-security
-          unzip -t wp-security.zip
-          unzip -p wp-security.zip wp-security/wp-security.php | grep -q "Version: $VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "skip=false" >> "$GITHUB_OUTPUT"
+        run: bash scripts/prepare-release.sh
       - name: Publish release without pushing to protected main
         if: steps.version.outputs.skip != 'true'
         env:
