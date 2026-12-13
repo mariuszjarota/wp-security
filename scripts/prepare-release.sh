@@ -147,6 +147,7 @@ wp_security_prepare_release() {
     }
   done
 
+  git fetch --force --tags origin
   git cat-file -e "${GITHUB_SHA}^{commit}" || {
     printf 'Target commit is not available locally: %s\n' "$GITHUB_SHA" >&2
     return 1
